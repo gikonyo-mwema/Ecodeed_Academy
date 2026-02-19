@@ -18,7 +18,8 @@ export default function CommentSection({ postId }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!currentUser || !currentUser._id) {
+    const userId = currentUser ? (currentUser._id || currentUser.id) : null;
+    if (!userId) {
       setCommentError('You must be logged in to comment.');
       return;
     }
@@ -28,14 +29,15 @@ export default function CommentSection({ postId }) {
     }
 
     try {
-      const res = await fetch('/api/comments/create', {
+      const res = await apiFetch('/api/comments/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include', // Include authentication cookies
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({
           content: comment,
           postId,
-          userId: currentUser._id,
+          userId,
         }),
       });
       const data = await res.json();
@@ -47,7 +49,8 @@ export default function CommentSection({ postId }) {
         setCommentError(data.message || 'Failed to create comment.');
       }
     } catch (error) {
-      setCommentError('An error occurred. Please try again.');
+      console.error('Comment creation error:', error);
+      setCommentError(error.message || 'An error occurred. Please try again.');
     }
   };
 
@@ -123,7 +126,7 @@ export default function CommentSection({ postId }) {
           <p>Signed in as:</p>
           <img
             className="h-5 w-5 object-cover rounded-full"
-            src={currentUser.profilePicture}
+            src={currentUser.profile_picture}
             alt=""
           />
           <Link

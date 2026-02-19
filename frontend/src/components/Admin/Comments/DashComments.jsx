@@ -101,12 +101,12 @@ export default function DashComments() {
          */
         const fetchComments = async () => {
             try {
-                const data = await apiFetch(`/api/comments/getComments`);
+                const data = await apiFetch(`/api/comments/getcomments`);
                 console.log(data); // Log the API response for debugging
                 
-                setcomment(data.comments);
+                setcomment(data.comments || []);
                 // Control pagination based on returned data
-                if (data.comments.length < 9) {
+                if (data.comments && data.comments.length < 9) {
                     setShowMore(false);
                 }
             } catch (error) {
@@ -128,9 +128,9 @@ export default function DashComments() {
     const handleShowMore = async () => {
         const startIndex = comment.length;
         try {
-            const data = await apiFetch(`/api/comments/getComments?startIndex=${startIndex}`);
-            setcomment((prev) => [...prev, ...data.comments]);
-            if (data.comments.length < 9) {
+            const data = await apiFetch(`/api/comments/getcomments?startIndex=${startIndex}`);
+            setcomment((prev) => [...prev, ...(data.comments || [])]);
+            if (!data.comments || data.comments.length < 9) {
                 setShowMore(false);
             }
         } catch (error) {

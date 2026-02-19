@@ -7,11 +7,15 @@ import { useSelector } from 'react-redux';
 import { Button, Textarea } from 'flowbite-react';
 import { apiFetch } from '../utils/api';
 
-export default function Comment({ comment, onLike, onEdit, onDelete }) {
+export default function Comment({ comment, onLike, 
+  onEdit, onDelete }) {
   const [user, setUser] = useState({});
   const [isEditing, setIsEditing] = useState(false);
   const [editedContent, setEditedContent] = useState(comment.content);
   const { currentUser } = useSelector((state) => state.user);
+  
+  // Normalize current user ID (support both SQL id and MongoDB _id)
+  const currentUserId = currentUser ? (currentUser._id || currentUser.id) : null;
 
   useEffect(() => {
     const getUser = async () => {
@@ -97,7 +101,7 @@ export default function Comment({ comment, onLike, onEdit, onDelete }) {
                 type="button"
                 onClick={() => onLike(comment._id)}
                 className={`text-gray-400 hover:text-blue-500 ${
-                  currentUser && comment.likes.includes(currentUser._id)
+                  currentUser && comment.likes.includes(currentUserId)
                     ? 'text-blue-500'
                     : ''
                 }`}
@@ -111,7 +115,7 @@ export default function Comment({ comment, onLike, onEdit, onDelete }) {
                     (comment.numberOfLikes === 1 ? 'like' : 'likes')}
               </p>
               {currentUser &&
-                (currentUser._id === comment.userId || currentUser.isAdmin) && (
+                (currentUserId === comment.userId || currentUser.isAdmin) && (
                   <>
                     <button
                       type="button"
