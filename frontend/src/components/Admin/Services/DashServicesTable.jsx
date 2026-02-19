@@ -128,11 +128,13 @@ export default function DashServicesTable() {
     setShowFormModal(true);
   };
 
+  const safeServices = Array.isArray(services) ? services : [];
+
   // Get unique categories from services
-  const categories = ['all', ...new Set(services.map(service => service.category).filter(Boolean))];
+  const categories = ['all', ...new Set(safeServices.map(service => service.category).filter(Boolean))];
   
   // Use services directly without filtering
-  const filteredServices = Array.isArray(services) ? services : [];
+  const filteredServices = safeServices;
 
   const handleDeleteClick = (service) => {
     setCurrentService(service);

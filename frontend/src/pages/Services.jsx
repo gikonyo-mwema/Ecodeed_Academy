@@ -16,7 +16,7 @@ const Services = () => {
         const res = await axios.get('/api/services?isPublished=true');
         
         // Extract services from the nested response format
-        const servicesData = res.data?.data?.services || res.data?.services || res.data || [];
+        const servicesData = res.data?.results || res.data?.data?.services || res.data?.services || res.data || [];
         setServices(servicesData);
       } catch (err) {
         console.error('Failed to fetch services:', err);
@@ -30,12 +30,13 @@ const Services = () => {
   }, []);
 
   // Get unique categories from services
-  const categories = ['all', ...new Set(services.map(service => service.category).filter(Boolean))];
+  const safeServices = Array.isArray(services) ? services : [];
+  const categories = ['all', ...new Set(safeServices.map(service => service.category).filter(Boolean))];
   
   // Filter services based on selected category
   const filteredServices = selectedCategory === 'all' 
-    ? services 
-    : services.filter(service => service.category === selectedCategory);
+    ? safeServices 
+    : safeServices.filter(service => service.category === selectedCategory);
 
   if (loading) {
     return (
@@ -104,7 +105,7 @@ const Services = () => {
         >
           {filteredServices.map((service, index) => (
             <motion.div
-              key={service._id}
+              key={service.id || index}
               initial={{ opacity: 0, y: 30 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: index * 0.1 }}

@@ -28,8 +28,6 @@ export const useServices = () => {
 
   /**
    * Retry mechanism for failed requests
-   * @param {Function} operation - The operation to retry
-   * @param {number} maxRetries - Maximum number of retries
    */
   const retryOperation = useCallback(async (operation, maxRetries = 3) => {
     let retries = 0;
@@ -52,7 +50,6 @@ export const useServices = () => {
     return {
       headers: {
         'Authorization': `Bearer ${token}`,
-        // Let axios set Content-Type for FormData; default to JSON for objects in calls below
       },
       withCredentials: true,
     };
@@ -60,10 +57,6 @@ export const useServices = () => {
 
   /**
    * Show alert with message, type, and duration.
-   * Automatically hides after duration.
-   * @param {string} message - Alert message to display
-   * @param {string} [type='success'] - Alert type ('success' or 'failure')
-   * @param {number} [duration=5000] - Duration in ms before auto-hide
    */
   const showAlert = useCallback((message, type = 'success', duration = 5000) => {
     setAlert({ show: true, message, type, duration });
@@ -75,7 +68,6 @@ export const useServices = () => {
 
   /**
    * Fetch services from API with optional filters.
-   * @param {object} params - Query parameters for filtering services
    */
   const fetchServices = useCallback(
     async (params = {}) => {
@@ -86,9 +78,28 @@ export const useServices = () => {
           ...getAxiosConfig(),
         });
         
-        // Extract services array from API response format
-        const servicesArray = data?.data?.services || data?.services || data || [];
-        setServices(servicesArray);
+        let servicesArray = [];
+        if (data?.results && Array.isArray(data.results)) {
+          servicesArray = data.results;
+        } else if (data?.data?.services && Array.isArray(data.data.services)) {
+          servicesArray = data.data.services;
+        } else if (data?.services && Array.isArray(data.services)) {
+          servicesArray = data.services;
+        } else if (Array.isArray(data)) {
+          servicesArray = data;
+        }
+
+        // Normalize Django snake_case to Frontend camelCase/Mongo-style _id
+        const normalized = servicesArray.map(s => ({
+          ...s,
+          _id: s.id || s._id,
+          shortDescription: s.short_description || s.shortDescription,
+          fullDescription: s.full_description || s.fullDescription || s.description,
+          isPublished: s.is_published !== undefined ? s.is_published : s.isPublished,
+          isFeatured: s.is_featured !== undefined ? s.is_featured : s.isFeatured,
+        }));
+        
+        setServices(normalized);
       } catch (err) {
         console.error('Error fetching services:', err);
         showAlert(
@@ -103,36 +114,41 @@ export const useServices = () => {
   );
 
   /**
-   * Create a new service with retry mechanism.
-   * @param {object} serviceData - Data for the new service
-   * @returns {object} Created service data
+   * Create a new service
    */
   const createService = useCallback(async (serviceData) => {
     return retryOperation(async () => {
       try {
         setLoading(prev => ({ ...prev, operation: true }));
-        const { data } = await axios.post('/api/services', serviceData, {
+        
+        // Map back to snake_case for Django
+        const payload = {
+          ...serviceData,
+          short_description: serviceData.shortDescription,
+          full_description: serviceData.fullDescription || serviceData.description,
+          is_published: serviceData.isPublished,
+          is_featured: serviceData.isFeatured,
+        };
+
+        const { data } = await axios.post('/api/services', payload, {
           ...getAxiosConfig(),
           headers: { 'Content-Type': 'application/json', ...(getAxiosConfig().headers || {}) }
         });
-        const newService = data?.data?.service || data?.service || data;
-        setServices(prev => [newService, ...prev]);
+        
+        const raw = data?.data?.service || data?.service || data;
+        const normalizedItem = {
+          ...raw,
+          _id: raw.id || raw._id,
+          shortDescription: raw.short_description || raw.shortDescription,
+          fullDescription: raw.full_description || raw.fullDescription,
+        };
+        
+        setServices(prev => [normalizedItem, ...prev]);
         showAlert('Service created successfully');
-        return newService;
+        return normalizedItem;
       } catch (error) {
         console.error('Create failed:', error);
-        console.error('Error response:', error.response?.data);
-        const fieldErrors = error.response?.data?.errors;
-        if (fieldErrors && typeof fieldErrors === 'object') {
-          const firstKey = Object.keys(fieldErrors)[0];
-          const firstMsg = fieldErrors[firstKey];
-          showAlert(`Validation failed: ${firstKey} → ${firstMsg}`, 'failure');
-        } else {
-          showAlert(
-            `Create failed: ${error.response?.data?.message || error.message}`,
-            'failure'
-          );
-        }
+        showAlert(`Create failed: ${error.response?.data?.message || error.message}`, 'failure');
         throw error;
       } finally {
         setLoading(prev => ({ ...prev, operation: false }));
@@ -141,26 +157,38 @@ export const useServices = () => {
   }, [retryOperation, getAxiosConfig, showAlert]);
 
   /**
-   * Update an existing service by ID with retry mechanism.
-   * @param {string} id - Service ID
-   * @param {object} serviceData - Updated service data
-   * @returns {object} Updated service data
+   * Update an existing service
    */
   const updateService = useCallback(async (id, serviceData) => {
     return retryOperation(async () => {
       try {
         setLoading(prev => ({ ...prev, operation: true }));
-        const { data } = await axios.put(`/api/services/${id}`, serviceData, getAxiosConfig());
-        const updatedService = data?.data?.service || data?.service || data;
-        setServices(prev => prev.map(s => (s._id === id ? updatedService : s)));
+        
+        // Map back to snake_case for Django
+        const payload = {
+          ...serviceData,
+          short_description: serviceData.shortDescription,
+          full_description: serviceData.fullDescription || serviceData.description,
+          is_published: serviceData.isPublished,
+          is_featured: serviceData.isFeatured,
+        };
+
+        const { data } = await axios.put(`/api/services/${id}`, payload, getAxiosConfig());
+        
+        const raw = data?.data?.service || data?.service || data;
+        const normalizedItem = {
+          ...raw,
+          _id: raw.id || raw._id,
+          shortDescription: raw.short_description || raw.shortDescription,
+          fullDescription: raw.full_description || raw.fullDescription,
+        };
+
+        setServices(prev => prev.map(s => ((s._id === id || s.id === id) ? normalizedItem : s)));
         showAlert('Service updated successfully');
-        return updatedService;
+        return normalizedItem;
       } catch (error) {
         console.error('Update failed:', error);
-        showAlert(
-          `Update failed: ${error.response?.data?.message || error.message}`,
-          'failure'
-        );
+        showAlert(`Update failed: ${error.response?.data?.message || error.message}`, 'failure');
         throw error;
       } finally {
         setLoading(prev => ({ ...prev, operation: false }));
@@ -169,24 +197,19 @@ export const useServices = () => {
   }, [retryOperation, getAxiosConfig, showAlert]);
 
   /**
-   * Delete a service by ID with retry mechanism.
-   * @param {string} id - Service ID
-   * @returns {boolean} True if deleted, false otherwise
+   * Delete a service
    */
   const deleteService = useCallback(async (id) => {
     return retryOperation(async () => {
       try {
         setLoading(prev => ({ ...prev, operation: true }));
         await axios.delete(`/api/services/${id}`, getAxiosConfig());
-        setServices(prev => prev.filter(s => s._id !== id));
+        setServices(prev => prev.filter(s => (s._id !== id && s.id !== id)));
         showAlert('Service deleted successfully');
         return true;
       } catch (error) {
         console.error('Delete failed:', error);
-        showAlert(
-          `Delete failed: ${error.response?.data?.message || error.message}`,
-          'failure'
-        );
+        showAlert(`Delete failed: ${error.response?.data?.message || error.message}`, 'failure');
         throw error;
       } finally {
         setLoading(prev => ({ ...prev, operation: false }));
@@ -194,87 +217,14 @@ export const useServices = () => {
     });
   }, [retryOperation, getAxiosConfig, showAlert]);
 
-  /**
-   * Duplicate a service by ID with retry mechanism.
-   * @param {string} serviceId - Service ID to duplicate
-   * @returns {object} Duplicated service data
-   */
-  const duplicateService = useCallback(async (serviceId) => {
-    return retryOperation(async () => {
-      try {
-        setLoading(prev => ({ ...prev, operation: true }));
-        const { data } = await axios.post(
-          `/api/services/${serviceId}/duplicate`,
-          {},
-          getAxiosConfig()
-        );
-        const duplicatedService = data?.data?.service || data?.service || data;
-        setServices(prev => [...prev, duplicatedService]);
-        showAlert(`Service duplicated as "${duplicatedService.title}"`);
-        return duplicatedService;
-      } catch (error) {
-        console.error('Duplicate failed:', error);
-        showAlert('Failed to duplicate service', 'failure');
-        throw error;
-      } finally {
-        setLoading(prev => ({ ...prev, operation: false }));
-      }
-    });
-  }, [retryOperation, getAxiosConfig, showAlert]);
-
-  /**
-   * Bulk delete multiple services with retry mechanism.
-   * @param {string[]} ids - Array of service IDs to delete
-   * @returns {object} Deletion results
-   */
-  const bulkDeleteServices = useCallback(async (ids) => {
-    return retryOperation(async () => {
-      try {
-        setLoading(prev => ({ ...prev, operation: true }));
-        
-        const results = { successful: [], failed: [] };
-        
-        for (const id of ids) {
-          try {
-            await axios.delete(`/api/services/${id}`, getAxiosConfig());
-            results.successful.push(id);
-          } catch (error) {
-            results.failed.push({ id, error: error.response?.data?.message || error.message });
-          }
-        }
-        
-        // Update state to remove successfully deleted services
-        if (results.successful.length > 0) {
-          setServices(prev => prev.filter(s => !results.successful.includes(s._id)));
-          showAlert(`Successfully deleted ${results.successful.length} service(s)`);
-        }
-        
-        if (results.failed.length > 0) {
-          showAlert(`Failed to delete ${results.failed.length} service(s)`, 'failure');
-        }
-        
-        return results;
-      } catch (error) {
-        console.error('Bulk delete failed:', error);
-        showAlert('Bulk delete operation failed', 'failure');
-        throw error;
-      } finally {
-        setLoading(prev => ({ ...prev, operation: false }));
-      }
-    });
-  }, [retryOperation, getAxiosConfig, showAlert]);
-
-  // Expose state and handlers for use in components
   return {
-    services,        // List of services
-    loading,         // Loading states for UI feedback
-    alert,           // Alert state for notifications
-    fetchServices,   // Fetch all services
-    createService,   // Create a new service
-    updateService,   // Update an existing service
-    deleteService,   // Delete a service
-    duplicateService,// Duplicate a service
-    bulkDeleteServices, // Bulk delete services
-    showAlert,       // Show alert messages
+    services,
+    loading,
+    alert,
+    fetchServices,
+    deleteService,
+    createService,
+    updateService,
+    showAlert,
   };
 };
