@@ -24,7 +24,7 @@ export default function usePostFetch(currentUser) {
         currentUser.token
       );
 
-      const newPosts = response.data?.posts || [];
+      const newPosts = response.posts || [];
       setUserPosts(prev => {
         if (pagination.page === 1) {
           return newPosts;
@@ -34,7 +34,8 @@ export default function usePostFetch(currentUser) {
         const uniqueNewPosts = newPosts.filter(p => !existingIds.has(p._id));
         return [...prev, ...uniqueNewPosts];
       });
-      setShowMore(response.data?.pagination?.hasNextPage || false);
+      // Show more if we haven't reached totalPosts yet
+      setShowMore(userPosts.length + newPosts.length < (response.totalPosts || 0));
     } catch (error) {
       setError(error.message);
     } finally {

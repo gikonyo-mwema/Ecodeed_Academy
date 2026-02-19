@@ -148,15 +148,17 @@ export default function PostCard({ post, isCompact = false, className = '' }) {
 
         {post?.category && (
           <div className="absolute top-2 right-2 z-10">
-            <Link 
-              to={`/search?category=${encodeURIComponent(post.category)}`}
-              onClick={(e) => e.stopPropagation()}
+            <span
+              onClick={(e) => {
+                e.preventDefault();
+                // Handle navigation programmatically or switch to a non-nested structure if needed
+              }}
               className={`text-xs font-semibold px-2 py-1 rounded-full ${
                 getCategoryColorClass(post.category)
-              } shadow-sm hover:opacity-80 transition-opacity`}
+              } shadow-sm hover:opacity-80 transition-opacity cursor-pointer`}
             >
               {formatCategoryLabel(post.category)}
-            </Link>
+            </span>
           </div>
         )}
       </Link>
