@@ -157,8 +157,8 @@ class CourseViewSet(viewsets.ModelViewSet):
         instructor is a FK on Course, so select_related is appropriate.
         _enrollment_count is annotated for the serializer.
 
-        For public list views, only published (is_live=True) courses are shown.
-        Admins see everything; instructors also see their own drafts.
+        For public list views, only LIVE courses are shown.
+        Admins see everything; instructors also see their own drafts and archived courses.
         """
         qs = Course.objects.select_related('instructor').prefetch_related(
             'modules__lessons',
@@ -169,19 +169,26 @@ class CourseViewSet(viewsets.ModelViewSet):
             _enrollment_count=Count('enrollments'),
         )
 
-        # For list actions, filter out drafts for public visitors
+        # For list actions, filter courses based on user role and course status
         if self.action == 'list':
             user = self.request.user
             if user.is_authenticated and user.is_staff:
-                # Admins see all courses including drafts
+                # Admins see all courses including drafts and archived
                 return qs
             elif user.is_authenticated and user.is_mentor:
-                # Instructors see published courses + their own drafts
+                # Instructors see:
+                # 1. All LIVE courses (open enrollment)
+                # 2. Their own courses (regardless of status)
+                # 3. UPCOMING_COHORT courses
                 from django.db.models import Q
-                return qs.filter(Q(is_live=True) | Q(instructor=user))
+                return qs.filter(
+                    Q(status='LIVE') |
+                    Q(instructor=user) |
+                    Q(status='UPCOMING_COHORT')
+                )
             else:
-                # Public visitors and regular users see only published courses
-                return qs.filter(is_live=True)
+                # Public visitors and regular students see only LIVE courses
+                return qs.filter(status='LIVE')
 
         return qs
 

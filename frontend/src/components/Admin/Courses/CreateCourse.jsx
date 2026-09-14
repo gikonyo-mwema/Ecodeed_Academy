@@ -263,7 +263,7 @@ export const CreateCourse = () => {
         pacing_type: formData.pacingType || 'self_paced',
         target_audience: formData.targetAudience || [],
         price: Number(formData.price) || 0,
-        is_live: isLive,
+        status: isLive ? 'LIVE' : 'DRAFT',
       };
 
       await apiFetch('/api/v1/courses/', {

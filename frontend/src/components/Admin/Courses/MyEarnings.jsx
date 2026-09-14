@@ -124,8 +124,12 @@ export default function MyEarnings() {
                   KES {c.revenue.toLocaleString()}
                 </Table.Cell>
                 <Table.Cell>
-                  {c.is_live ? (
+                  {c.status === 'LIVE' ? (
                     <Badge color="success" size="sm">Live</Badge>
+                  ) : c.status === 'ARCHIVED' ? (
+                    <Badge color="warning" size="sm">Archived</Badge>
+                  ) : c.status === 'UPCOMING_COHORT' ? (
+                    <Badge color="info" size="sm">Upcoming</Badge>
                   ) : (
                     <Badge color="gray" size="sm">Draft</Badge>
                   )}

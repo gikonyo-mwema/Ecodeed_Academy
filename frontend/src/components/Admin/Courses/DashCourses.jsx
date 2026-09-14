@@ -197,11 +197,11 @@ export const DashCourses = () => {
                     <Table.Cell>
                       <div className="flex gap-1">
                         <Badge
-                          color={course.is_live ? 'green' : 'gray'}
+                          color={course.status === 'LIVE' ? 'green' : course.status === 'ARCHIVED' ? 'warning' : course.status === 'UPCOMING_COHORT' ? 'blue' : 'gray'}
                           size="sm"
                           className="text-xs"
                         >
-                          {course.is_live ? 'Live' : 'Draft'}
+                          {course.status === 'LIVE' ? 'Live' : course.status === 'ARCHIVED' ? 'Archived' : course.status === 'UPCOMING_COHORT' ? 'Upcoming' : 'Draft'}
                         </Badge>
                       </div>
                     </Table.Cell>

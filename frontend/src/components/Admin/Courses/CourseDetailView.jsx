@@ -258,7 +258,9 @@ export default function CourseDetailView({ course, onBack }) {
               <div><p className="text-xs text-gray-500">Pacing</p><p className="font-medium text-gray-900 dark:text-white capitalize">{course.pacing_type?.replace('_', ' ')}</p></div>
               <div><p className="text-xs text-gray-500">Certificate</p><p className="font-medium text-gray-900 dark:text-white">{course.has_certificate ? 'Yes' : 'No'}</p></div>
               <div><p className="text-xs text-gray-500">Status</p>
-                <Badge color={course.is_live ? 'success' : 'gray'}>{course.is_live ? 'Live' : 'Draft'}</Badge>
+                <Badge color={course.status === 'LIVE' ? 'success' : course.status === 'ARCHIVED' ? 'warning' : course.status === 'UPCOMING_COHORT' ? 'info' : 'gray'}>
+                  {course.status === 'LIVE' ? 'Live' : course.status === 'ARCHIVED' ? 'Archived' : course.status === 'UPCOMING_COHORT' ? 'Upcoming Cohort' : 'Draft'}
+                </Badge>
               </div>
             </div>
             {course.short_description && (

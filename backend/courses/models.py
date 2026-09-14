@@ -102,6 +102,13 @@ class Course(models.Model):
         ('weekly', 'Weekly Content'),
     ]
 
+    STATUS_CHOICES = [
+        ('DRAFT', 'Draft'),
+        ('LIVE', 'Live - Open for Enrollment'),
+        ('ARCHIVED', 'Archived - Existing Students Only'),
+        ('UPCOMING_COHORT', 'Upcoming Cohort - Registration Coming'),
+    ]
+
     # ── Course Metadata ──
     title = models.CharField(max_length=255)
     slug = models.SlugField(unique=True, blank=True)
@@ -126,7 +133,12 @@ class Course(models.Model):
     external_url = models.URLField(blank=True, null=True)
     category = models.CharField(max_length=50, choices=CATEGORY_CHOICES)
     is_popular = models.BooleanField(default=False)
-    is_live = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=20, 
+        choices=STATUS_CHOICES, 
+        default='DRAFT',
+        help_text="Course availability status (DRAFT, LIVE, ARCHIVED, UPCOMING_COHORT)"
+    )
     has_certificate = models.BooleanField(default=False, help_text="Whether this course offers a certificate upon completion")
     pacing_type = models.CharField(max_length=20, choices=PACING_CHOICES, default='self_paced', help_text="How weekly content is unlocked")
     
@@ -161,6 +173,11 @@ class Course(models.Model):
                 counter += 1
             self.slug = slug
         super().save(*args, **kwargs)
+
+    @property
+    def is_live(self):
+        """Backward compatibility: is_live property returns True only if status is LIVE"""
+        return self.status == 'LIVE'
 
     class Meta:
         # Database indexes for frequently filtered fields

@@ -86,7 +86,7 @@ export default function DashInstructors() {
   /* ─── Open revoke modal (Option C check) ─── */
   const handleRevokeClick = (instructor) => {
     const courses = coursesByInstructor[instructor.id] || [];
-    const liveCourseCount = courses.filter((c) => c.is_live).length;
+    const liveCourseCount = courses.filter((c) => c.status === 'LIVE').length;
     setRevokeError('');
     setRevokeTarget({
       id: instructor.id,
@@ -163,7 +163,7 @@ export default function DashInstructors() {
           <Table.Body className="divide-y">
             {filtered.map((instructor) => {
               const courses = coursesByInstructor[instructor.id] || [];
-              const liveCount = courses.filter((c) => c.is_live).length;
+              const liveCount = courses.filter((c) => c.status === 'LIVE').length;
               const isSelf = instructor.id === currentUser?.id;
 
               return (

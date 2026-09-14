@@ -194,7 +194,7 @@ export default function Courses() {
           shortDescription: c.short_description || c.shortDescription || '',
           fullDescription: c.full_description || c.fullDescription || '',
           isFree: c.is_free !== undefined ? c.is_free : c.isFree,
-          isLive: c.is_live !== undefined ? c.is_live : c.isLive,
+          isLive: c.status === 'LIVE' || c.is_live !== undefined ? c.is_live : c.isLive,
           isPopular: c.is_popular !== undefined ? c.is_popular : c.isPopular,
           features: Array.isArray(c.features) ? c.features : [],
           category: c.category || 'specialized',

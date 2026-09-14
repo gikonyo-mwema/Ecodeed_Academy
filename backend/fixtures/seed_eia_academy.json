@@ -15,7 +15,7 @@
       "features": ["Self-paced learning", "Comprehensive curriculum", "Real-world case studies", "Practical tools and templates", "12 modules with 26 lessons"],
       "target_audience": ["Environmental consultants", "EIA practitioners", "NGO staff", "Government administrators", "Law students", "Environmental engineers"],
       "is_popular": true,
-      "is_live": true,
+      "status": "LIVE",
       "has_certificate": false,
       "pacing_type": "self_paced",
       "image": "https://images.unsplash.com/photo-1559027615-cd2628902d4a?w=800&q=80",

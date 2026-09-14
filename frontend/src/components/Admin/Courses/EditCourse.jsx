@@ -91,7 +91,7 @@ export const EditCourse = () => {
           description: course.full_description || '',
           isPopular: course.is_popular || false,
           isFree: course.is_free || false,
-          isLive: course.is_live || false,
+          isLive: course.status === 'LIVE' || false,
           hasCertificate: course.has_certificate || false,
           pacingType: course.pacing_type || 'self_paced',
           category: course.category || 'specialized',
@@ -310,7 +310,7 @@ export const EditCourse = () => {
         pacing_type: formData.pacingType || 'self_paced',
         target_audience: formData.targetAudience || [],
         price: Number(formData.price) || 0,
-        is_live: isLive,
+        status: isLive ? 'LIVE' : 'DRAFT',
         icon_name: formData.iconName  // Add icon_name for backend
       };
 

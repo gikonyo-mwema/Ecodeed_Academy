@@ -302,7 +302,7 @@ class CourseSerializer(serializers.ModelSerializer):
             'id', '_id', 'title', 'slug', 'short_description', 'full_description',
             'image', 'icon_name', 'price', 'category', 'is_free', 'modules', 'curriculum',
             'created_at', 'updated_at', 'level', 'format', 'features', 'faqs',
-            'target_audience', 'resources', 'external_url', 'is_popular', 'is_live',
+            'target_audience', 'resources', 'external_url', 'is_popular', 'status',
             'has_certificate', 'pacing_type', 'instructor', 'instructor_name',
             'enrollment_count',
         ]
