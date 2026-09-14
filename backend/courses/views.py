@@ -142,10 +142,10 @@ class CourseViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
     def get_serializer_class(self):
-        """Use CourseContentSerializer for write operations so the custom
-        create()/update() logic that persists curriculum, live_sessions,
-        and resources is actually invoked."""
-        if self.action in ('create', 'update', 'partial_update'):
+        """Use CourseContentSerializer for create/update to handle curriculum.
+        Use CourseSerializer for partial_update (PATCH) to allow simple field updates
+        like status changes without requiring full curriculum data."""
+        if self.action in ('create', 'update'):
             return CourseContentSerializer
         return CourseSerializer
 
