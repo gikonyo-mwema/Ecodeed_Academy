@@ -119,6 +119,33 @@ export const EditService = () => {
     loadServices();
   }, []);
 
+  // Populate form when service is fetched
+  useEffect(() => {
+    if (currentService && !isLoading) {
+      const populatedData = {
+        title: currentService.title || '',
+        shortDescription: currentService.shortDescription || currentService.short_description || '',
+        description: currentService.description || currentService.full_description || currentService.fullDescription || '',
+        category: currentService.category || '',
+        metaTitle: currentService.metaTitle || currentService.meta_title || '',
+        metaDescription: currentService.metaDescription || currentService.meta_description || '',
+        tags: currentService.tags || [],
+        icon: currentService.icon || '📋',
+        duration: currentService.duration || '',
+        processSteps: currentService.processSteps || currentService.process || [],
+        projectTypes: currentService.projectTypes || currentService.project_types || [],
+        benefits: currentService.benefits || [],
+        features: currentService.features || [],
+        isFeatured: Boolean(currentService.isFeatured || currentService.is_featured),
+        isPublished: Boolean(currentService.isPublished || currentService.is_published),
+        examples: currentService.examples || [],
+        price: currentService.price || '',
+        priceSuffix: currentService.priceSuffix || currentService.price_suffix || '',
+      };
+      setFormData(populatedData);
+    }
+  }, [currentService, isLoading, setFormData]);
+
   // Validation
   const validationErrors = React.useMemo(() => {
     const errs = {};

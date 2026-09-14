@@ -20,7 +20,6 @@ export const CreateCourse = () => {
   const [activeStep, setActiveStep] = useState(1);
   const [saveStatus, setSaveStatus] = useState('idle'); // idle | saving | success | error
   const [lastSavedAt, setLastSavedAt] = useState(null);
-  const [saveTick, setSaveTick] = useState(Date.now());
   const [draftRestored, setDraftRestored] = useState(false);
   const lastSavedSerializedRef = useRef('');
   const {
@@ -137,10 +136,24 @@ export const CreateCourse = () => {
 
   const getLastSavedLabel = () => {
     if (!lastSavedAt) return 'Not saved yet';
-    const sec = Math.max(0, Math.floor((saveTick - lastSavedAt) / 1000));
-    if (sec < 60) return `Last saved ${sec}s ago`;
+    const sec = Math.max(0, Math.floor((Date.now() - lastSavedAt) / 1000));
+    
+    if (sec < 60) {
+      return `Last saved ${sec}s ago`;
+    }
+    
     const min = Math.floor(sec / 60);
-    return `Last saved ${min}m ago`;
+    if (min < 60) {
+      return `Last saved ${min}m ago`;
+    }
+    
+    const hours = Math.floor(min / 60);
+    if (hours < 24) {
+      return `Last saved ${hours}h ago`;
+    }
+    
+    const days = Math.floor(hours / 24);
+    return `Last saved ${days}d ago`;
   };
 
   const saveDraftToStorage = () => {
@@ -174,11 +187,6 @@ export const CreateCourse = () => {
       // noop
     }
   }, [setFormData]);
-
-  useEffect(() => {
-    const interval = setInterval(() => setSaveTick(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -287,127 +295,55 @@ export const CreateCourse = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-brand-blue dark:to-gray-900 py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center space-x-4">
-              <button
-                onClick={() => navigate('/dashboard?tab=courses')}
-                className="p-2 hover:bg-white dark:hover:bg-gray-800 rounded-full transition-colors group"
-                aria-label="Go back"
-              >
-                <HiOutlineArrowLeft className="w-5 h-5 text-gray-600 dark:text-gray-200 group-hover:text-gray-900 dark:group-hover:text-white" />
-              </button>
-              <div>
-                <div className="flex items-center space-x-2">
-                  <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Create New Course</h1>
-                  <span className="bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 text-xs font-medium px-2.5 py-0.5 rounded-full border border-blue-200 dark:border-blue-700/40">
-                    Draft
-                  </span>
-                </div>
-                <p className="text-sm text-gray-500 dark:text-gray-300 mt-1">
-                  Fill in the details below to create your new course
-                </p>
-              </div>
-            </div>
-
-            {/* Save status + primary action */}
-            <div className="flex items-center space-x-3 flex-wrap">
-              {saveStatus === 'saving' && (
-                <div className="flex items-center text-blue-600 dark:text-blue-200 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-lg border border-blue-100 dark:border-blue-800/40">
-                  <span className="mr-2 h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                  <span className="text-sm font-medium">Creating course...</span>
-                </div>
-              )}
-
-              {saveStatus === 'success' && (
-                <div className="flex items-center text-green-600 dark:text-green-200 bg-green-50 dark:bg-green-900/30 px-4 py-2 rounded-lg border border-green-100 dark:border-green-800/40">
-                  <HiCheckCircle className="w-4 h-4 mr-2" />
-                  <span className="text-sm font-medium">Course created!</span>
-                </div>
-              )}
-
-              {saveStatus === 'error' && (
-                <div className="flex items-center text-red-600 dark:text-red-200 bg-red-50 dark:bg-red-900/30 px-4 py-2 rounded-lg border border-red-100 dark:border-red-800/40">
-                  <HiOutlineExclamationCircle className="w-4 h-4 mr-2" />
-                  <span className="text-sm font-medium">Creation failed</span>
-                </div>
-              )}
-
-              <div className="text-xs text-gray-500 dark:text-gray-300 px-2 py-1 rounded-lg bg-gray-100/70 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700">
-                {getLastSavedLabel()}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {activeStep > 1 && (
-                  <button
-                    type="button"
-                    onClick={handlePreviousStep}
-                    disabled={saveStatus === 'saving'}
-                    className="inline-flex items-center px-4 py-3 bg-transparent border border-brand-green text-brand-green font-medium rounded-xl hover:bg-brand-green hover:text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                  >
-                    Previous
-                  </button>
-                )}
-
-                {activeStep < 3 ? (
-                  <button
-                    type="button"
-                    onClick={handleNextStep}
-                    className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-brand-green to-brand-yellow text-white font-medium rounded-xl hover:from-brand-green/90 hover:to-brand-yellow/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green transition-all shadow-sm hover:shadow-md"
-                  >
-                    Next Step
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    form="course-form"
-                    disabled={saveStatus === 'saving' || hasCriticalErrors}
-                    className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-medium rounded-xl hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
-                  >
-                    {saveStatus === 'saving' ? (
-                      <>
-                        <span className="mr-2 h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        Creating...
-                      </>
-                    ) : (
-                      <>
-                        <HiOutlinePlus className="w-4 h-4 mr-2" />
-                        Create Course
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Progress indicator */}
-          <div className="mt-6 flex items-center space-x-2">
-            <div className="flex-1 h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-              <div className="h-full bg-blue-600 rounded-full transition-all duration-500" style={{ width: `${(activeStep / 3) * 100}%` }} />
-            </div>
-            <span className="text-xs text-gray-500 dark:text-gray-300 font-medium">Step {activeStep} of 3</span>
-          </div>
-
-          {/* Error banner */}
-          {error && saveStatus !== 'saving' && (
-            <div className="mt-4 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-xl flex items-start">
-              <HiOutlineExclamationCircle className="w-5 h-5 text-red-600 mr-3 flex-shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <h3 className="text-sm font-medium text-red-800 dark:text-red-200">Error creating course</h3>
-                <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
-              </div>
-              <button
-                onClick={() => setError(null)}
-                className="text-red-600 dark:text-red-300 hover:text-red-800 dark:hover:text-red-200 transition-colors"
-                aria-label="Dismiss error"
-              >
-                <HiOutlineX className="w-5 h-5" />
-              </button>
-            </div>
-          )}
+        {/* Back button */}
+        <div className="mb-8 flex items-center">
+          <button
+            onClick={() => navigate('/dashboard?tab=courses')}
+            className="p-2 hover:bg-white dark:hover:bg-gray-800 rounded-full transition-colors group"
+            aria-label="Go back"
+          >
+            <HiOutlineArrowLeft className="w-5 h-5 text-gray-600 dark:text-gray-200 group-hover:text-gray-900 dark:group-hover:text-white" />
+          </button>
         </div>
+
+        {/* Centered Header */}
+        <div className="mb-8 text-center">
+          <div className="flex items-center justify-center space-x-2 mb-3">
+            <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Create New Course</h1>
+            <span className="bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 text-xs font-medium px-2.5 py-0.5 rounded-full border border-blue-200 dark:border-blue-700/40">
+              Draft
+            </span>
+          </div>
+          <p className="text-base text-gray-600 dark:text-gray-300">
+            Fill in the details below to create your new course
+          </p>
+        </div>
+
+        {/* Progress indicator */}
+        <div className="mb-6 flex items-center space-x-2">
+          <div className="flex-1 h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+            <div className="h-full bg-blue-600 rounded-full transition-all duration-500" style={{ width: `${(activeStep / 3) * 100}%` }} />
+          </div>
+          <span className="text-xs text-gray-500 dark:text-gray-300 font-medium">Step {activeStep} of 3</span>
+        </div>
+
+        {/* Error banner */}
+        {error && saveStatus !== 'saving' && (
+          <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-xl flex items-start">
+            <HiOutlineExclamationCircle className="w-5 h-5 text-red-600 mr-3 flex-shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <h3 className="text-sm font-medium text-red-800 dark:text-red-200">Error creating course</h3>
+              <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
+            </div>
+            <button
+              onClick={() => setError(null)}
+              className="text-red-600 dark:text-red-300 hover:text-red-800 dark:hover:text-red-200 transition-colors"
+              aria-label="Dismiss error"
+            >
+              <HiOutlineX className="w-5 h-5" />
+            </button>
+          </div>
+        )}
 
         {/* Main form */}
         <div className="bg-gray-50 dark:bg-brand-blue/80 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
@@ -549,6 +485,83 @@ export const CreateCourse = () => {
               ? 'Complete this step to continue to the next section.'
               : 'Your course will be created when you click "Create Course"'}
           </p>
+        </div>
+
+        {/* Footer with buttons and save status */}
+        <div className="mt-8 bg-gray-50 dark:bg-brand-blue/80 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 px-6 py-6">
+          <div className="flex flex-col items-center gap-4">
+            {/* Save status indicators */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {saveStatus === 'saving' && (
+                <div className="flex items-center text-blue-600 dark:text-blue-200 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-lg border border-blue-100 dark:border-blue-800/40">
+                  <span className="mr-2 h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                  <span className="text-sm font-medium">Creating course...</span>
+                </div>
+              )}
+
+              {saveStatus === 'success' && (
+                <div className="flex items-center text-green-600 dark:text-green-200 bg-green-50 dark:bg-green-900/30 px-4 py-2 rounded-lg border border-green-100 dark:border-green-800/40">
+                  <HiCheckCircle className="w-4 h-4 mr-2" />
+                  <span className="text-sm font-medium">Course created!</span>
+                </div>
+              )}
+
+              {saveStatus === 'error' && (
+                <div className="flex items-center text-red-600 dark:text-red-200 bg-red-50 dark:bg-red-900/30 px-4 py-2 rounded-lg border border-red-100 dark:border-red-800/40">
+                  <HiOutlineExclamationCircle className="w-4 h-4 mr-2" />
+                  <span className="text-sm font-medium">Creation failed</span>
+                </div>
+              )}
+
+              <div className="text-xs text-gray-600 dark:text-gray-300 px-3 py-2 rounded-lg bg-gray-100/70 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700">
+                {getLastSavedLabel()}
+              </div>
+            </div>
+
+            {/* Action buttons */}
+            <div className="flex items-center justify-center gap-3 flex-wrap">
+              {activeStep > 1 && (
+                <button
+                  type="button"
+                  onClick={handlePreviousStep}
+                  disabled={saveStatus === 'saving'}
+                  className="inline-flex items-center px-6 py-3 bg-transparent border border-brand-green text-brand-green font-medium rounded-xl hover:bg-brand-green hover:text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                >
+                  Previous
+                </button>
+              )}
+
+              {activeStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-brand-green to-brand-yellow text-white font-medium rounded-xl hover:from-brand-green/90 hover:to-brand-yellow/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green transition-all shadow-sm hover:shadow-md"
+                >
+                  Next Step
+                  <HiOutlinePlus className="w-4 h-4 ml-2" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  form="course-form"
+                  disabled={saveStatus === 'saving' || hasCriticalErrors}
+                  className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-medium rounded-xl hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
+                >
+                  {saveStatus === 'saving' ? (
+                    <>
+                      <span className="mr-2 h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      Creating...
+                    </>
+                  ) : (
+                    <>
+                      <HiOutlinePlus className="w-4 h-4 mr-2" />
+                      Create Course
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
