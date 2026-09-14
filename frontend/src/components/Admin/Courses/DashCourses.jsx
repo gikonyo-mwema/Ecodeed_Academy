@@ -26,9 +26,18 @@ export const DashCourses = () => {
   const [showModal, setShowModal] = useState(false);
   const [courseIdToDelete, setCourseIdToDelete] = useState('');
   const [loading, setLoading] = useState(false);
+  const [updatingCourseId, setUpdatingCourseId] = useState(null);
+  const [statusUpdateError, setStatusUpdateError] = useState('');
 
   /* ── Drill-down state ── */
   const [selectedCourse, setSelectedCourse] = useState(null);
+
+  const STATUS_OPTIONS = [
+    { value: 'DRAFT', label: 'Draft' },
+    { value: 'LIVE', label: 'Live' },
+    { value: 'ARCHIVED', label: 'Archived' },
+    { value: 'UPCOMING_COHORT', label: 'Upcoming Cohort' },
+  ];
 
   const isAdmin = currentUser?.isAdmin;
   const isInstructor = currentUser?.isInstructor;
@@ -89,6 +98,31 @@ export const DashCourses = () => {
     }
   };
 
+  const handleStatusChange = async (courseId, newStatus) => {
+    try {
+      setUpdatingCourseId(courseId);
+      setStatusUpdateError('');
+
+      // Update the course status via API
+      await apiFetch(`/api/v1/courses/${courseId}/`, {
+        method: 'PATCH',
+        body: { status: newStatus },
+      });
+
+      // Update local state
+      setCourses(prev =>
+        prev.map(course =>
+          course.id === courseId ? { ...course, status: newStatus } : course
+        )
+      );
+    } catch (error) {
+      console.error('Error updating course status:', error.message);
+      setStatusUpdateError(error.message);
+    } finally {
+      setUpdatingCourseId(null);
+    }
+  };
+
   if (!isAdmin && !isInstructor) return <Unauthorized />;
 
   /* ── Drill-down: show CourseDetailView ── */
@@ -104,6 +138,15 @@ export const DashCourses = () => {
   /* ── Courses list table ── */
   return (
     <div className="w-full p-4 md:p-6">
+      {/* Error notification */}
+      {statusUpdateError && (
+        <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+          <p className="text-sm text-red-600 dark:text-red-400">
+            Error updating status: {statusUpdateError}
+          </p>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex justify-between items-center mb-6">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
@@ -196,13 +239,21 @@ export const DashCourses = () => {
                     {/* Status */}
                     <Table.Cell>
                       <div className="flex gap-1">
-                        <Badge
-                          color={course.status === 'LIVE' ? 'green' : course.status === 'ARCHIVED' ? 'warning' : course.status === 'UPCOMING_COHORT' ? 'blue' : 'gray'}
-                          size="sm"
-                          className="text-xs"
+                        <select
+                          value={course.status}
+                          onChange={(e) => handleStatusChange(course.id, e.target.value)}
+                          disabled={updatingCourseId === course.id}
+                          className="text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          {course.status === 'LIVE' ? 'Live' : course.status === 'ARCHIVED' ? 'Archived' : course.status === 'UPCOMING_COHORT' ? 'Upcoming' : 'Draft'}
-                        </Badge>
+                          {STATUS_OPTIONS.map(option => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                        {updatingCourseId === course.id && (
+                          <span className="text-xs text-gray-400">...</span>
+                        )}
                       </div>
                     </Table.Cell>
 
