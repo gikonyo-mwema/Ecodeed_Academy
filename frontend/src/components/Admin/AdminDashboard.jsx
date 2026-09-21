@@ -71,9 +71,8 @@
  * <AdminDashboard />
  */
 
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { useSelector } from 'react-redux';
 
 // Shared Components
 import DashSidebar from './DashSidebar';
@@ -91,6 +90,7 @@ import DashNewsletter from './DashNewsletter';
 import DashAnnouncement from './DashAnnouncement';
 import DashServices from './Services/DashServices';
 import DashAboutUs from './DashAboutUs';
+import DashLeads from './Leads/DashLeads';
 
 // Instructor Only
 import MyStudents from './Courses/MyStudents';
@@ -99,7 +99,6 @@ import MyEarnings from './Courses/MyEarnings';
 
 export default function AdminDashboard() {
   const location = useLocation();
-  const { currentUser } = useSelector((state) => state.user);
   const [tab, setTab] = useState('dash'); // Default to overview
 
   /**
@@ -165,6 +164,7 @@ export default function AdminDashboard() {
         {tab === 'announcement' && <DashAnnouncement />}
         {tab === 'services' && <DashServices />}
         {tab === 'aboutus' && <DashAboutUs />}
+        {tab === 'leads' && <DashLeads />}
       </div>
     </div>
   );

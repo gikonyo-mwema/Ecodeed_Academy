@@ -79,7 +79,6 @@
  * - isEnrolled: boolean (enrollment status)
  * - loading: boolean (initial fetch)
  * - error: string | null (error message)
- * - activeTab: number (current tab index)
  * - showPaymentModal: boolean (payment modal visibility)
  * - processing: boolean (enrollment in progress)
  * - showFullDescription: boolean (description expanded)
@@ -122,7 +121,6 @@ import {
   HiOutlineShieldCheck,
   HiOutlineAcademicCap,
   HiOutlineVideoCamera,
-  HiOutlineStar,
   HiOutlineUsers,
   HiOutlineGlobe,
   HiOutlineBookOpen,
@@ -132,8 +130,10 @@ import {
   HiOutlineChevronRight,
   HiOutlineQuestionMarkCircle
 } from 'react-icons/hi';
-import { Button, Badge, Accordion, Alert, Spinner, Progress, Tabs, Card } from 'flowbite-react';
+import { Button, Badge, Accordion, Alert, Spinner, Card } from 'flowbite-react';
 import PaymentModal from '../components/Modal/PaymentModal';
+import NotifyMeModal from '../components/Modal/NotifyMeModal';
+import StickyEnrollBar from '../components/StickyEnrollBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { apiFetch } from '../utils/api';
 
@@ -146,8 +146,9 @@ export default function CourseDetails() {
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState(0);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showNotifyModal, setShowNotifyModal] = useState(false);
+  const [showStickyBar, setShowStickyBar] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [showFullDescription, setShowFullDescription] = useState(false);
 
@@ -204,7 +205,7 @@ export default function CourseDetails() {
           try {
             const enrollmentData = await apiFetch(`/api/v1/enrollments/check/?userId=${currentUser.id || currentUser._id}&courseSlug=${slug}`);
             setIsEnrolled(enrollmentData?.isEnrolled || false);
-          } catch (enrollErr) {
+          } catch {
             // Enrollment check failed, default to not enrolled
             setIsEnrolled(false);
           }
@@ -218,6 +219,17 @@ export default function CourseDetails() {
 
     fetchCourseData();
   }, [slug, currentUser]);
+
+  // Handle scroll detection for sticky bar visibility
+  useEffect(() => {
+    const handleScroll = () => {
+      // Show sticky bar after scrolling 300px (hero section height)
+      setShowStickyBar(window.scrollY > 300);
+    };
+
+    window.addEventListener('scroll', handleScroll);
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
 
   const handleEnroll = () => {
     if (!currentUser) {
@@ -327,36 +339,37 @@ export default function CourseDetails() {
 
   const courseIcon = getCourseIcon();
   const IconComponent = courseIcon.icon;
+  const instructorPhoto = course.instructor?.profile_picture || course.instructor?.profilePicture;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white dark:from-brand-blue dark:to-gray-900">
+    <div className="min-h-screen bg-[#f7f8f4] text-[#102c2a] dark:bg-brand-blue dark:text-white">
       {/* Hero Section */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-brand-green via-brand-green/95 to-brand-yellow text-white">
-        <div className="absolute inset-0 bg-black/5"></div>
-        
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-12">
-          <div className="grid lg:grid-cols-3 gap-8">
-            {/* Main Content */}
-            <div className="lg:col-span-2">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="p-2 rounded-lg bg-white/15 backdrop-blur-sm">
-                  <IconComponent className="w-6 h-6 text-white" />
+      <div className="relative overflow-hidden bg-[#102c2a] text-white">
+        <div className="absolute -right-24 -top-32 h-96 w-96 rounded-full border border-brand-yellow/20"></div>
+        <div className="absolute right-10 top-20 h-56 w-56 rounded-full border border-white/10"></div>
+        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
+          <div className="grid lg:grid-cols-[minmax(0,1fr)_360px] gap-10 items-start">
+            <div className="max-w-3xl">
+              <div className="flex items-center gap-3 mb-7">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-yellow text-[#102c2a]">
+                  <IconComponent className="w-5 h-5" />
                 </div>
-                <h1 className="text-2xl md:text-3xl lg:text-4xl font-bold">{course.title}</h1>
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-brand-yellow">Professional practice</span>
               </div>
-              
-              <p className="text-base md:text-lg text-white/90 mb-6">{course.shortDescription}</p>
-              
-              {/* Stats */}
-              <div className="flex items-center gap-2">
-                <HiOutlineUsers className="w-4 h-4 text-white/80" />
-                <span className="text-sm md:text-base text-white/90">{course.students} students enrolled</span>
+              <p className="mb-3 text-sm font-semibold uppercase tracking-[0.18em] text-white/60">Ecodeed Academy course</p>
+              <h1 className="max-w-3xl text-4xl font-black leading-[1.05] tracking-tight md:text-5xl lg:text-6xl">{course.title}</h1>
+              <p className="mt-6 max-w-2xl text-lg leading-8 text-white/75 md:text-xl">{course.shortDescription}</p>
+              <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3 text-sm text-white/70">
+                <span className="inline-flex items-center gap-2"><HiOutlineBookOpen className="text-brand-yellow" /> {curriculumSections.length} modules</span>
+                <span className="inline-flex items-center gap-2"><HiOutlinePlay className="text-brand-yellow" /> {totalLessons} lessons</span>
+                <span className="inline-flex items-center gap-2"><HiOutlineClock className="text-brand-yellow" /> Self-paced</span>
               </div>
             </div>
 
             {/* Price Card - Desktop */}
             <div className="hidden lg:block">
-              <div className="bg-gradient-to-br from-white to-gray-50 dark:from-gray-800 dark:to-gray-900 rounded-2xl shadow-lg border border-gray-200 dark:border-brand-yellow/20 p-7">
+              <div className="rounded-sm border border-white/15 bg-white p-7 text-[#102c2a] shadow-2xl">
+                <p className="mb-6 text-xs font-bold uppercase tracking-[0.18em] text-brand-green">Start today</p>
                 <div className="text-center mb-7">
                   {!course.isFree ? (
                     <>
@@ -366,8 +379,9 @@ export default function CourseDetails() {
                       <span className="text-gray-500 dark:text-gray-300 ml-2 text-sm">one-time</span>
                     </>
                   ) : (
-                    <div className="inline-block bg-gradient-to-r from-brand-green to-brand-yellow rounded-full px-5 py-2 mb-4">
-                      <span className="text-xl font-bold text-white">Free Course</span>
+                    <div className="mb-4 border-b border-gray-200 pb-5 text-left">
+                      <span className="text-3xl font-black text-[#102c2a]">Free course</span>
+                      <p className="mt-2 text-sm text-gray-500">Learn at your own pace with lifetime access.</p>
                     </div>
                   )}
                 </div>
@@ -391,12 +405,12 @@ export default function CourseDetails() {
                     </Button>
 
                     <div className="space-y-3 text-sm">
-                      <p className="flex items-center text-gray-600 dark:text-gray-300">
+                      <p className="flex items-center text-gray-600">
                         <HiOutlineCheckCircle className="mr-3 text-brand-green w-5 h-5 flex-shrink-0" />
                         <span>Lifetime access</span>
                       </p>
                       {course.certificate && (
-                        <p className="flex items-center text-gray-600 dark:text-gray-300">
+                        <p className="flex items-center text-gray-600">
                           <HiOutlineCheckCircle className="mr-3 text-brand-green w-5 h-5 flex-shrink-0" />
                           <span>Certificate of completion</span>
                         </p>
@@ -406,7 +420,7 @@ export default function CourseDetails() {
                 ) : (
                   <div className="text-center">
                     <Badge color="success" className="mb-4">
-                      ✓ You're enrolled!
+                      ✓ You&apos;re enrolled!
                     </Badge>
                     <Button 
                       color="none"
@@ -424,176 +438,205 @@ export default function CourseDetails() {
       </div>
 
       {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14">
         <div className="grid lg:grid-cols-3 gap-8">
           {/* Left Column - Course Content */}
           <div className="lg:col-span-2">
-            {/* Custom Tabs */}
-            <div className="bg-white dark:bg-brand-blue rounded-xl shadow-sm border border-gray-200 dark:border-brand-yellow/20 mb-8 overflow-hidden">
-              {/* Tab Buttons */}
-              <div className="flex border-b border-gray-200 dark:border-gray-700">
-                {['Overview', 'Curriculum', 'FAQs'].map((title, index) => (
+            {/* Course Stats Section */}
+            <div className="border-y border-[#cbd8ce] dark:border-white/10 mb-10 py-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {/* Students Enrolled */}
+                <div className="flex items-start">
+                  <div className="p-2 rounded-full bg-brand-green/10 mr-3">
+                    <HiOutlineUsers className="w-5 h-5 text-brand-green" />
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-300 font-medium">Students Enrolled</p>
+                    <p className="text-lg font-bold text-gray-800 dark:text-white">{course.enrollmentCount || course.students || 'New'}</p>
+                  </div>
+                </div>
+
+                {/* Pacing Type */}
+                <div className="flex items-start">
+                  <div className="p-2 rounded-full bg-brand-yellow/20 mr-3">
+                    <HiOutlineClock className="w-5 h-5 text-brand-yellow" />
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-300 font-medium">Pacing</p>
+                    <p className="text-lg font-bold text-gray-800 dark:text-white">
+                      {course.pacing_type === 'weekly' ? 'Weekly' : 'Self-paced'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Certificate */}
+                <div className="flex items-start">
+                  <div className="p-2 rounded-full bg-brand-green/10 mr-3">
+                    <HiOutlineCheckCircle className="w-5 h-5 text-brand-green" />
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600 dark:text-gray-300 font-medium">Certificate</p>
+                    <p className="text-lg font-bold text-gray-800 dark:text-white">
+                      {course.has_certificate || course.certificate ? 'Yes' : 'No'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* About This Course Section */}
+            <div className="mb-10 border-b border-[#cbd8ce] dark:border-white/10 pb-10">
+              <div className="prose max-w-none dark:prose-invert">
+                <p className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-brand-green">The outcome</p>
+                <h2 className="text-3xl font-black tracking-tight text-[#102c2a] dark:text-white mb-4">Build the confidence to conduct a complete EIA.</h2>
+                <p className="text-gray-600 dark:text-gray-200 leading-relaxed">
+                  {showFullDescription ? course.fullDescription : `${course.fullDescription?.substring(0, 300)}...`}
+                </p>
+                {course.fullDescription?.length > 300 && (
                   <button
-                    key={index}
-                    onClick={() => setActiveTab(index)}
-                    className={`flex-1 px-4 py-4 font-medium text-center transition-all duration-200 border-b-2 ${
-                      activeTab === index
-                        ? 'text-brand-green dark:text-brand-yellow border-brand-green dark:border-brand-yellow bg-brand-green/5 dark:bg-brand-yellow/5'
-                        : 'text-gray-600 dark:text-gray-300 border-transparent hover:text-brand-green dark:hover:text-brand-yellow hover:bg-gray-50 dark:hover:bg-white/5'
-                    }`}
+                    onClick={() => setShowFullDescription(!showFullDescription)}
+                    className="text-brand-green dark:text-brand-yellow font-medium hover:text-brand-green/70 dark:hover:text-brand-yellow/80 mt-2"
                   >
-                    {title}
+                    {showFullDescription ? 'Show less' : 'Read more'}
                   </button>
+                )}
+              </div>
+
+              <h3 className="text-xl font-bold text-[#102c2a] dark:text-white mt-10 mb-4">By the end of this course, you can:</h3>
+              <div className="grid md:grid-cols-2 gap-x-6 gap-y-3">
+                {course.features?.map((feature, index) => (
+                  <div key={index} className="flex items-start border-b border-[#e1e8e1] dark:border-white/10 py-3">
+                    <HiOutlineCheckCircle className="h-5 w-5 text-brand-green mr-3 mt-0.5 flex-shrink-0" />
+                    <span className="text-gray-700 dark:text-gray-100">{feature}</span>
+                  </div>
                 ))}
               </div>
 
-              {/* Tab Content */}
-              <div>
-                {activeTab === 0 && (
-                  <div className="p-6">
-                    <div className="prose max-w-none dark:prose-invert">
-                      <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-4">About This Course</h2>
-                      <p className="text-gray-600 dark:text-gray-200 leading-relaxed">
-                        {showFullDescription ? course.fullDescription : `${course.fullDescription?.substring(0, 300)}...`}
-                      </p>
-                      {course.fullDescription?.length > 300 && (
-                        <button
-                          onClick={() => setShowFullDescription(!showFullDescription)}
-                          className="text-brand-green dark:text-brand-yellow font-medium hover:text-brand-green/70 dark:hover:text-brand-yellow/80 mt-2"
-                        >
-                          {showFullDescription ? 'Show less' : 'Read more'}
-                        </button>
-                      )}
+              <div className="mt-10 rounded-sm bg-[#102c2a] p-6 text-white md:p-8">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-yellow">The EIA lifecycle</p>
+                <div className="mt-6 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+                  {['Screening', 'Scoping', 'Baseline studies', 'Public participation', 'Impact assessment', 'Mitigation', 'EIA reporting', 'Review & approval'].map((step, index) => (
+                    <div key={step} className="border-l border-brand-yellow/60 pl-3">
+                      <span className="block text-xs text-white/45">0{index + 1}</span>
+                      <span className="mt-1 block font-semibold text-white/90">{step}</span>
                     </div>
+                  ))}
+                </div>
+              </div>
 
-                    <h3 className="text-xl font-bold text-gray-800 dark:text-white mt-8 mb-4">What You'll Learn</h3>
-                    <div className="grid md:grid-cols-2 gap-3">
-                      {course.features?.map((feature, index) => (
-                        <div key={index} className="flex items-start p-3 bg-gray-50 dark:bg-white/5 border border-transparent dark:border-white/10 rounded-lg">
-                          <HiOutlineCheckCircle className="h-5 w-5 text-brand-green mr-3 mt-0.5 flex-shrink-0" />
-                          <span className="text-gray-700 dark:text-gray-100">{feature}</span>
+              <h3 className="text-xl font-bold text-[#102c2a] dark:text-white mt-10 mb-4">Who This Course Is For</h3>
+              <div className="flex flex-wrap gap-2">
+                {course.targetAudience?.map((audience, index) => (
+                  <Badge
+                    key={index}
+                    className="px-3 py-1 text-sm bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-white/10 dark:text-brand-yellow dark:border-brand-yellow/30"
+                  >
+                    {audience}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+
+            {/* Course Curriculum Section */}
+            <div className="bg-white dark:bg-brand-blue rounded-xl shadow-sm border border-gray-200 dark:border-brand-yellow/20 mb-8 p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+                <div>
+                  <h2 className="text-2xl font-bold text-gray-800 dark:text-white">Course Curriculum</h2>
+                  <p className="text-sm text-gray-500 dark:text-gray-300 mt-1">
+                    Learn in bite-sized sections with clear lesson flow
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold bg-brand-green/10 text-brand-green dark:bg-brand-yellow/20 dark:text-brand-yellow">
+                    {curriculumSections.length} sections
+                  </span>
+                  <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold bg-blue-50 text-blue-700 dark:bg-white/10 dark:text-blue-200">
+                    {curriculumSections.reduce((total, s) => total + s.items.length, 0)} lessons
+                  </span>
+                </div>
+              </div>
+
+              {curriculumSections.length === 0 ? (
+                <Alert color="info" className="rounded-lg dark:!bg-white/5 dark:!text-blue-100 dark:!border-blue-400/30">
+                  Curriculum is being updated. Please check back shortly.
+                </Alert>
+              ) : (
+                <Accordion alwaysOpen={true} className="border-none space-y-3">
+                  {curriculumSections.map((section, index) => (
+                    <Accordion.Panel
+                      key={section.id || index}
+                      className="border border-gray-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-white/5"
+                    >
+                      <Accordion.Title className="!bg-gray-50 hover:!bg-gray-100 dark:!bg-brand-blue/70 dark:hover:!bg-brand-blue/90 focus:!ring-0">
+                        <div className="flex items-center justify-between w-full">
+                          <span className="font-medium text-gray-800 dark:text-white pr-3">
+                            Section {index + 1}: {section.title}
+                          </span>
+                          <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-white text-gray-700 border border-gray-200 dark:bg-white/10 dark:text-gray-100 dark:border-white/20">
+                            {section.items.length} lessons
+                          </span>
                         </div>
-                      ))}
-                    </div>
+                      </Accordion.Title>
+                      <Accordion.Content className="!bg-white dark:!bg-brand-blue/40">
+                        <ul className="space-y-2">
+                          {section.items.map((item, itemIndex) => {
+                            const isObjectItem = typeof item === 'object' && item !== null;
+                            const itemTitle = isObjectItem ? item.title : item;
+                            const itemType = isObjectItem
+                              ? (item.type || (item.video_url ? 'video' : 'reading'))
+                              : 'reading';
+                            const durationText = isObjectItem
+                              ? formatLessonDuration(item.duration)
+                              : '—';
 
-                    <h3 className="text-xl font-bold text-gray-800 dark:text-white mt-8 mb-4">Who This Course Is For</h3>
-                    <div className="flex flex-wrap gap-2">
-                      {course.targetAudience?.map((audience, index) => (
-                        <Badge
-                          key={index}
-                          className="px-3 py-1 text-sm bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-white/10 dark:text-brand-yellow dark:border-brand-yellow/30"
-                        >
-                          {audience}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === 1 && (
-                  <div className="p-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-                      <div>
-                        <h2 className="text-2xl font-bold text-gray-800 dark:text-white">Course Curriculum</h2>
-                        <p className="text-sm text-gray-500 dark:text-gray-300 mt-1">
-                          Learn in bite-sized sections with clear lesson flow
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold bg-brand-green/10 text-brand-green dark:bg-brand-yellow/20 dark:text-brand-yellow">
-                          {curriculumSections.length} sections
-                        </span>
-                        <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold bg-blue-50 text-blue-700 dark:bg-white/10 dark:text-blue-200">
-                          {curriculumSections.reduce((total, s) => total + s.items.length, 0)} lessons
-                        </span>
-                      </div>
-                    </div>
-
-                    {curriculumSections.length === 0 ? (
-                      <Alert color="info" className="rounded-lg dark:!bg-white/5 dark:!text-blue-100 dark:!border-blue-400/30">
-                        Curriculum is being updated. Please check back shortly.
-                      </Alert>
-                    ) : (
-                      <Accordion alwaysOpen={true} className="border-none space-y-3">
-                        {curriculumSections.map((section, index) => (
-                          <Accordion.Panel
-                            key={section.id || index}
-                            className="border border-gray-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-white/5"
-                          >
-                            <Accordion.Title className="!bg-gray-50 hover:!bg-gray-100 dark:!bg-brand-blue/70 dark:hover:!bg-brand-blue/90 focus:!ring-0">
-                              <div className="flex items-center justify-between w-full">
-                                <span className="font-medium text-gray-800 dark:text-white pr-3">
-                                  Section {index + 1}: {section.title}
+                            return (
+                              <li
+                                key={item.id || itemIndex}
+                                className="flex items-center justify-between p-3 rounded-lg border border-gray-100 bg-gray-50/80 dark:border-white/10 dark:bg-white/5"
+                              >
+                                <div className="flex items-center min-w-0">
+                                  {itemType === 'video' ? (
+                                    <HiOutlinePlay className="h-4 w-4 text-brand-yellow mr-3 flex-shrink-0" />
+                                  ) : itemType === 'interactive' ? (
+                                    <HiOutlineCog className="h-4 w-4 text-brand-green mr-3 flex-shrink-0" />
+                                  ) : (
+                                    <HiOutlineBookOpen className="h-4 w-4 text-blue-500 mr-3 flex-shrink-0" />
+                                  )}
+                                  <span className="text-gray-700 dark:text-gray-100 truncate">
+                                    {itemTitle || `Lesson ${itemIndex + 1}`}
+                                  </span>
+                                </div>
+                                <span className="text-xs sm:text-sm font-medium text-gray-500 dark:text-gray-300 ml-3 whitespace-nowrap">
+                                  {durationText}
                                 </span>
-                                <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-white text-gray-700 border border-gray-200 dark:bg-white/10 dark:text-gray-100 dark:border-white/20">
-                                  {section.items.length} lessons
-                                </span>
-                              </div>
-                            </Accordion.Title>
-                            <Accordion.Content className="!bg-white dark:!bg-brand-blue/40">
-                              <ul className="space-y-2">
-                                {section.items.map((item, itemIndex) => {
-                                  const isObjectItem = typeof item === 'object' && item !== null;
-                                  const itemTitle = isObjectItem ? item.title : item;
-                                  const itemType = isObjectItem
-                                    ? (item.type || (item.video_url ? 'video' : 'reading'))
-                                    : 'reading';
-                                  const durationText = isObjectItem
-                                    ? formatLessonDuration(item.duration)
-                                    : '—';
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </Accordion.Content>
+                    </Accordion.Panel>
+                  ))}
+                </Accordion>
+              )}
+            </div>
 
-                                  return (
-                                    <li
-                                      key={item.id || itemIndex}
-                                      className="flex items-center justify-between p-3 rounded-lg border border-gray-100 bg-gray-50/80 dark:border-white/10 dark:bg-white/5"
-                                    >
-                                      <div className="flex items-center min-w-0">
-                                        {itemType === 'video' ? (
-                                          <HiOutlinePlay className="h-4 w-4 text-brand-yellow mr-3 flex-shrink-0" />
-                                        ) : itemType === 'interactive' ? (
-                                          <HiOutlineCog className="h-4 w-4 text-brand-green mr-3 flex-shrink-0" />
-                                        ) : (
-                                          <HiOutlineBookOpen className="h-4 w-4 text-blue-500 mr-3 flex-shrink-0" />
-                                        )}
-                                        <span className="text-gray-700 dark:text-gray-100 truncate">
-                                          {itemTitle || `Lesson ${itemIndex + 1}`}
-                                        </span>
-                                      </div>
-                                      <span className="text-xs sm:text-sm font-medium text-gray-500 dark:text-gray-300 ml-3 whitespace-nowrap">
-                                        {durationText}
-                                      </span>
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            </Accordion.Content>
-                          </Accordion.Panel>
-                        ))}
-                      </Accordion>
-                    )}
+            {/* FAQs Section */}
+            <div className="bg-white dark:bg-brand-blue rounded-xl shadow-sm border border-gray-200 dark:border-brand-yellow/20 mb-8 p-6">
+              <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-6">Frequently Asked Questions</h2>
+              <div className="space-y-4">
+                {course.faqs?.map((faq, index) => (
+                  <div key={index} className="border border-gray-200 dark:border-white/10 rounded-lg overflow-hidden bg-white dark:bg-white/5">
+                    <details className="group">
+                      <summary className="flex items-center justify-between p-4 cursor-pointer bg-gray-50 hover:bg-gray-100 dark:bg-brand-blue/70 dark:hover:bg-brand-blue/90">
+                        <h3 className="font-medium text-gray-800 dark:text-gray-100">{faq.question}</h3>
+                        <HiOutlineChevronRight className="w-5 h-5 text-gray-500 dark:text-gray-300 group-open:rotate-90 transition-transform" />
+                      </summary>
+                      <div className="p-4 bg-white dark:bg-brand-blue/40">
+                        <p className="text-gray-600 dark:text-gray-200">{faq.answer}</p>
+                      </div>
+                    </details>
                   </div>
-                )}
-
-                {activeTab === 2 && (
-                  <div className="p-6">
-                    <h2 className="text-2xl font-bold text-gray-800 dark:text-white mb-6">Frequently Asked Questions</h2>
-                    <div className="space-y-4">
-                      {course.faqs?.map((faq, index) => (
-                        <div key={index} className="border border-gray-200 dark:border-white/10 rounded-lg overflow-hidden bg-white dark:bg-white/5">
-                          <details className="group">
-                            <summary className="flex items-center justify-between p-4 cursor-pointer bg-gray-50 hover:bg-gray-100 dark:bg-brand-blue/70 dark:hover:bg-brand-blue/90">
-                              <h3 className="font-medium text-gray-800 dark:text-gray-100">{faq.question}</h3>
-                              <HiOutlineChevronRight className="w-5 h-5 text-gray-500 dark:text-gray-300 group-open:rotate-90 transition-transform" />
-                            </summary>
-                            <div className="p-4 bg-white dark:bg-brand-blue/40">
-                              <p className="text-gray-600 dark:text-gray-200">{faq.answer}</p>
-                            </div>
-                          </details>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                ))}
               </div>
             </div>
           </div>
@@ -652,7 +695,7 @@ export default function CourseDetails() {
                 ) : (
                   <div className="text-center">
                     <Badge color="success" className="mb-4">
-                      ✓ You're enrolled!
+                      ✓ You&apos;re enrolled!
                     </Badge>
                     <Button 
                       color="none"
@@ -698,9 +741,9 @@ export default function CourseDetails() {
               <div className="bg-white dark:bg-brand-blue rounded-xl shadow-lg border border-gray-200 dark:border-brand-yellow/20 p-6">
                 <h3 className="text-lg font-bold text-gray-800 dark:text-white mb-4">Course Instructor</h3>
                 <div className="flex items-center gap-4">
-                  {course.instructor?.profile_picture ? (
+                  {instructorPhoto ? (
                     <img 
-                      src={course.instructor.profile_picture} 
+                      src={instructorPhoto} 
                       alt={course.instructor_name || 'Instructor'}
                       className="w-16 h-16 rounded-full object-cover"
                     />
@@ -770,6 +813,23 @@ export default function CourseDetails() {
           // ensure header and other components know user now has enrollments
           dispatch(refreshUser());
         }}
+      />
+
+      {/* Notify Me Modal */}
+      <NotifyMeModal
+        isOpen={showNotifyModal}
+        onClose={() => setShowNotifyModal(false)}
+        course={course}
+      />
+
+      {/* Sticky Floating Enroll Button Bar */}
+      <StickyEnrollBar
+        course={course}
+        isVisible={showStickyBar}
+        onEnroll={handleEnroll}
+        onNotify={() => setShowNotifyModal(true)}
+        isEnrolled={isEnrolled}
+        processing={processing}
       />
     </div>
   );

@@ -94,6 +94,7 @@ import {
   HiSpeakerphone,
   HiCurrencyDollar,
   HiInformationCircle,
+  HiUserAdd,
 } from "react-icons/hi";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
@@ -179,16 +180,12 @@ export default function DashSidebar() {
     { id: "announcement", name: "Announcement", icon: HiSpeakerphone },
     { id: "services", name: "Services", icon: HiClipboardCheck },
     { id: "aboutus", name: "About Us", icon: HiInformationCircle },
+    { id: "leads", name: "Leads", icon: HiUserAdd },
   ];
 
   // ════════════════ ROLE-AWARE COURSE TABS ════════════════
-  // Admin sees "All Courses/Enrollments", Instructor sees "My Courses/Students/Earnings"
-  const courseTabs = isAdmin
-    ? [
-        { id: "courses", name: "All Courses", icon: HiAcademicCap },
-        { id: "instructors", name: "Instructors", icon: HiOutlineUserGroup },
-      ]
-    : [
+  // Instructors keep their teaching tabs; admins use the direct Courses item below.
+  const courseTabs = [
         { id: "courses", name: "My Courses", icon: HiAcademicCap },
         { id: "my-students", name: "My Students", icon: HiOutlineUserGroup },
         { id: "my-earnings", name: "My Earnings", icon: HiCurrencyDollar },
@@ -256,12 +253,27 @@ export default function DashSidebar() {
               </Sidebar.Item>
             </Tooltip>
 
-            {/* ─────────────── COURSE MANAGEMENT COLLAPSE ─────────────── */}
-            {/* Visible to admins and instructors — contains role-specific options */}
-            {(isAdmin || isInstructor) && (
+            {/* ─────────────── COURSE MANAGEMENT ─────────────── */}
+            {/* Admins go directly to the all-courses view; instructors keep teaching tabs. */}
+            {isAdmin && (
+              <Tooltip content="Courses" placement="right" trigger={collapsed ? "hover" : null}>
+                <Sidebar.Item
+                  active={tab === "courses" || tab?.startsWith('course-detail')}
+                  icon={HiAcademicCap}
+                  onClick={() => handleTabClick("courses")}
+                  as="button"
+                  type="button"
+                  className="cursor-pointer"
+                >
+                  {!collapsed && "Courses"}
+                </Sidebar.Item>
+              </Tooltip>
+            )}
+
+            {isInstructor && (
               <Sidebar.Collapse 
                 icon={HiAcademicCap} 
-                label={isAdmin ? "Courses" : "Teaching"} 
+                label="Teaching" 
                 open={isCourseTabActive}
               >
                 {courseTabs.map((item) => (

@@ -231,6 +231,7 @@ urlpatterns = [
     path('api/v1/', include('services.urls')),
     path('api/v1/payments/', include('payments.urls')),
     path('api/v1/messages/', include('messages_app.urls')),
+    path('api/v1/leads/', include('leads.urls')),
 
     # JWT Token Management (from dj-rest-auth)
     # Handles token refresh and verification
