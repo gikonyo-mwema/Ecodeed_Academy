@@ -12,26 +12,22 @@
  * @component
  */
 
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
 import { Badge, Spinner } from 'flowbite-react';
 import { 
   HiLockClosed,
   HiCheckCircle,
   HiPlay,
   HiChevronDown,
-  HiChevronRight,
   HiArrowLeft,
   HiBookOpen,
   HiClock,
-  HiAcademicCap,
   HiOutlineCalendar,
   HiOutlineChartBar,
 } from 'react-icons/hi';
 import { apiFetch } from '../../utils/api';
 
 export default function CourseWeeksView({ course, onBack, onWeekSelect }) {
-  const navigate = useNavigate();
   const [weeksData, setWeeksData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expandedWeek, setExpandedWeek] = useState(null);
@@ -356,7 +352,7 @@ export default function CourseWeeksView({ course, onBack, onWeekSelect }) {
                     </p>
                   ) : (
                     <div className="space-y-1">
-                      {week.lessons.map((lesson, lIdx) => (
+                      {week.lessons.map((lesson) => (
                         <div
                           key={lesson.id}
                           onClick={() => handleLessonClick(lesson, week)}

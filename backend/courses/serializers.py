@@ -311,8 +311,8 @@ class CourseSerializer(serializers.ModelSerializer):
     def get_instructor_name(self, obj):
         if obj.instructor:
             name = f"{obj.instructor.first_name} {obj.instructor.last_name}".strip()
-            return name if name else obj.instructor.email
-        return None
+            return name or 'Ecodeed'
+        return 'Ecodeed'
 
     def get_enrollment_count(self, obj):
         # Use annotation if available (set in viewset queryset), else fallback to DB

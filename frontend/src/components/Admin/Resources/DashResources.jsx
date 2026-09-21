@@ -1,13 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Button, Modal, TextInput, Textarea, Select, Label,
   Badge, Spinner, Alert,
 } from 'flowbite-react';
 import {
   HiOutlinePlus, HiOutlinePencilAlt, HiOutlineTrash,
-  HiOutlineExclamationCircle, HiDownload, HiExternalLink, HiDocumentText,
+  HiOutlineExclamationCircle, HiDownload, HiExternalLink,
 } from 'react-icons/hi';
-import { useSelector } from 'react-redux';
 import { apiFetch } from '../../../utils/api';
 
 const TYPE_LABELS = {
@@ -28,8 +27,6 @@ const EMPTY_FORM = {
 };
 
 export default function DashResources() {
-  const { currentUser } = useSelector((state) => state.user);
-
   const [courses, setCourses] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [selectedCourse, setSelectedCourse] = useState(null);

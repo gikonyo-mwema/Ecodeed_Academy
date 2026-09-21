@@ -13,7 +13,8 @@
  * @version 1.0.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import PropTypes from 'prop-types';
 import {
   Button, Badge, Spinner, Alert, Table, Modal,
   TextInput, Textarea, Select, Label,
@@ -25,7 +26,6 @@ import {
   HiExternalLink, HiDownload, HiOutlineEye,
 } from 'react-icons/hi';
 import { Link } from 'react-router-dom';
-import { useSelector } from 'react-redux';
 import { apiFetch } from '../../../utils/api';
 
 /* ── Tab Button ── */
@@ -48,12 +48,32 @@ const TabBtn = ({ label, icon: Icon, active, onClick, count }) => (
   </button>
 );
 
+TabBtn.propTypes = {
+  label: PropTypes.string.isRequired,
+  icon: PropTypes.elementType.isRequired,
+  active: PropTypes.bool,
+  onClick: PropTypes.func.isRequired,
+  count: PropTypes.number,
+};
+
 /* ═══════════════════════════════════════════════════
    ── MAIN CourseDetailView ──
    ═══════════════════════════════════════════════════ */
 export default function CourseDetailView({ course, onBack }) {
-  const { currentUser } = useSelector((state) => state.user);
   const [activeTab, setActiveTab] = useState('info');
+
+  const instructor = course?.instructor || {};
+  const instructorName = course?.instructor_name || [instructor.first_name, instructor.last_name]
+    .filter(Boolean)
+    .join(' ') || instructor.email || 'Ecodeed instructor';
+  const instructorInitials = instructorName
+    .split(' ')
+    .filter(Boolean)
+    .map((name) => name[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const instructorPhoto = instructor.profile_picture || instructor.profilePicture;
 
   /* ── Enrollments ── */
   const [enrollments, setEnrollments] = useState([]);
@@ -212,14 +232,30 @@ export default function CourseDetailView({ course, onBack }) {
         <Button color="gray" size="sm" onClick={onBack}>
           <HiArrowLeft className="mr-2 w-4 h-4" /> Back to Courses
         </Button>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{course.title}</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             {course.is_free ? 'Free' : `KES ${Number(course.price).toLocaleString()}`}
             {' · '}
             {modules.length} module{modules.length !== 1 ? 's' : ''}
-            {course.instructor_name && ` · ${course.instructor_name}`}
           </p>
+        </div>
+        <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-700/50">
+          {instructorPhoto ? (
+            <img
+              src={instructorPhoto}
+              alt={instructorName}
+              className="h-10 w-10 rounded-full object-cover"
+            />
+          ) : (
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-green text-sm font-bold text-white">
+              {instructorInitials}
+            </div>
+          )}
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-gray-500 dark:text-gray-400">Instructor</p>
+            <p className="max-w-[160px] truncate text-sm font-semibold text-gray-900 dark:text-white">{instructorName}</p>
+          </div>
         </div>
         <Link to={`/edit-course/${course.id}`}>
           <Button color="none" size="sm" className="bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 text-white border-0">
@@ -261,6 +297,25 @@ export default function CourseDetailView({ course, onBack }) {
                 <Badge color={course.status === 'LIVE' ? 'success' : course.status === 'ARCHIVED' ? 'warning' : course.status === 'UPCOMING_COHORT' ? 'info' : 'gray'}>
                   {course.status === 'LIVE' ? 'Live' : course.status === 'ARCHIVED' ? 'Archived' : course.status === 'UPCOMING_COHORT' ? 'Upcoming Cohort' : 'Draft'}
                 </Badge>
+              </div>
+            </div>
+            <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center dark:border-gray-700 dark:bg-gray-700/40">
+              {instructorPhoto ? (
+                <img
+                  src={instructorPhoto}
+                  alt={instructorName}
+                  className="h-16 w-16 rounded-full object-cover"
+                />
+              ) : (
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-brand-green text-xl font-bold text-white">
+                  {instructorInitials}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-brand-green">Course instructor</p>
+                <h3 className="mt-1 text-lg font-bold text-gray-900 dark:text-white">{instructorName}</h3>
+                {instructor.bio && <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{instructor.bio}</p>}
+                {!instructor.bio && instructor.email && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{instructor.email}</p>}
               </div>
             </div>
             {course.short_description && (
@@ -571,3 +626,8 @@ export default function CourseDetailView({ course, onBack }) {
     </div>
   );
 }
+
+CourseDetailView.propTypes = {
+  course: PropTypes.object.isRequired,
+  onBack: PropTypes.func.isRequired,
+};

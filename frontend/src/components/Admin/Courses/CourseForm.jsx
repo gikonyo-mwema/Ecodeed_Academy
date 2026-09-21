@@ -1,12 +1,8 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import PropTypes from 'prop-types';
 import {
-  Button, TextInput, Textarea, Select, Label, Checkbox, Badge, Modal
+  Button, TextInput, Textarea, Select, Label, Checkbox, Modal
 } from 'flowbite-react';
-import {
-  HiOutlineArrowLeft, HiOutlinePlus, HiOutlineX,
-  HiChevronDown, HiChevronRight, HiOutlineLink,
-  HiOutlineDocumentText, HiOutlineCalendar, HiOutlineEye,
-} from 'react-icons/hi';
 import { Link } from 'react-router-dom';
 import TipTapEditor from '../../Editor/TipTapEditor';
 import FeaturedImageUpload from './FeaturedImageUpload';
@@ -21,26 +17,15 @@ export const CourseForm = ({
   handleFaqChange, addFeatureField, removeFeatureField,
   handleTargetAudienceChange, addTargetAudience, removeTargetAudience,
   addCurriculumSection, addCurriculumItem, removeCurriculumItem,
-  addMultipleCurriculumItems,
-  duplicateCurriculumSection,
-  duplicateCurriculumLesson,
-  moveCurriculumSection,
-  moveCurriculumLesson,
-  addLiveSession, updateLiveSession, removeLiveSession,
-  addResource, updateResource, removeResource,
   addFaq, removeFaq,
   validationErrors = {},
-  sectionErrorCounts = {},
   handleSubmit, error, loading, title,
 }) => {
-  const isEmbedded = !showHeader;
   const [showPreview, setShowPreview] = useState(false);
   // Track which weeks (sections) are expanded — accordion style
   const [expandedWeeks, setExpandedWeeks] = useState(new Set([0]));
   // Track which individual lessons are expanded for editing
   const [expandedLessons, setExpandedLessons] = useState(new Set());
-  const [draggedWeekIndex, setDraggedWeekIndex] = useState(null);
-  const [draggedLesson, setDraggedLesson] = useState(null);
 
   const curriculum = Array.isArray(formData.curriculum) ? formData.curriculum : [];
   const allLessons = curriculum.flatMap((section) => (Array.isArray(section?.items) ? section.items : []));
@@ -82,9 +67,11 @@ export const CourseForm = ({
   const lessonsWithoutVideo = allLessons.filter((lesson) => !normalizeLesson(lesson).video_url?.trim()).length;
 
   // Determine which sections to show based on activeStep
-  const shouldShowBasicInfo = activeStep === 1;
-  const shouldShowCurriculum = activeStep === 2;
-  const shouldShowSettings = activeStep === 3;
+  // When activeStep is 0, show all sections (single-page mode)
+  const showAllSections = activeStep === 0;
+  const shouldShowBasicInfo = showAllSections || activeStep === 1;
+  const shouldShowCurriculum = showAllSections || activeStep === 2;
+  const shouldShowSettings = showAllSections || activeStep === 3;
 
   const toggleWeek = (idx) => {
     setExpandedWeeks(prev => {
@@ -165,13 +152,12 @@ export const CourseForm = ({
               {/* Full Description */}
               <div>
                 <Label htmlFor="description" value="Full Description" />
-                <Textarea
-                  id="description"
-                  placeholder="Detailed course description"
-                  rows={5}
-                  value={formData.description}
-                  onChange={handleChange}
-                  required
+                <TipTapEditor
+                  content={formData.description}
+                  onChange={(html) => {
+                    handleChange({ target: { id: 'description', value: html, type: 'text' } });
+                  }}
+                  placeholder="Detailed course description with formatting support..."
                 />
                 {renderInlineError('description')}
               </div>
@@ -509,11 +495,11 @@ export const CourseForm = ({
           )}
 
           {/* ──────────────────────────────────────── */}
-          {/* SECTION 5: SETTINGS & PUBLISH */}
+          {/* SECTION 5: ADVANCED SETTINGS & PUBLISH */}
           {/* ──────────────────────────────────────── */}
           {shouldShowSettings && (
             <div className="p-6 space-y-6 border-t border-gray-200 dark:border-gray-700">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Settings</h2>
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Advanced Settings</h2>
 
             {/* Publish Options */}
             <div className="space-y-4">
@@ -709,4 +695,33 @@ export const CourseForm = ({
       </div>
     </div>
   );
+};
+
+CourseForm.propTypes = {
+  id: PropTypes.string,
+  showHeader: PropTypes.bool,
+  showSubmitButtons: PropTypes.bool,
+  activeStep: PropTypes.number,
+  formData: PropTypes.object.isRequired,
+  handleChange: PropTypes.func.isRequired,
+  handleFeatureChange: PropTypes.func.isRequired,
+  handleCurriculumChange: PropTypes.func.isRequired,
+  handleCurriculumItemChange: PropTypes.func.isRequired,
+  handleLessonDetailChange: PropTypes.func.isRequired,
+  handleFaqChange: PropTypes.func.isRequired,
+  addFeatureField: PropTypes.func.isRequired,
+  removeFeatureField: PropTypes.func.isRequired,
+  handleTargetAudienceChange: PropTypes.func.isRequired,
+  addTargetAudience: PropTypes.func.isRequired,
+  removeTargetAudience: PropTypes.func.isRequired,
+  addCurriculumSection: PropTypes.func.isRequired,
+  addCurriculumItem: PropTypes.func.isRequired,
+  removeCurriculumItem: PropTypes.func.isRequired,
+  addFaq: PropTypes.func.isRequired,
+  removeFaq: PropTypes.func.isRequired,
+  validationErrors: PropTypes.object,
+  handleSubmit: PropTypes.func.isRequired,
+  error: PropTypes.string,
+  loading: PropTypes.bool,
+  title: PropTypes.string,
 };

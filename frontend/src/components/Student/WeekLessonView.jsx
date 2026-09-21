@@ -9,10 +9,10 @@
  * @component
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import ReactPlayer from 'react-player';
 import DOMPurify from 'dompurify';
-import { Badge, Button, Spinner } from 'flowbite-react';
+import { Badge, Spinner } from 'flowbite-react';
 import {
   HiArrowLeft,
   HiChevronLeft,
@@ -42,13 +42,10 @@ import { getEmbedFallbackUrl, getPlayableVideoUrl } from '../../utils/videoEmbed
  */
 export default function WeekLessonView({
   week,
-  weeksData,
-  course,
   weekSection = 'lessons',
   activeLessonId = null,
   onBack,
   onLessonChange,
-  onSectionChange,
   onWeekComplete,
   enrollmentId,
 }) {

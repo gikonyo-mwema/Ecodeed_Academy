@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CourseForm } from './CourseForm';
@@ -6,7 +6,6 @@ import { useCourseForm } from './useCourseForm';
 import { Unauthorized } from './Unauthorized';
 import { apiFetch } from '../../../utils/api';
 import {
-  HiOutlinePencil,
   HiOutlineX,
   HiOutlineArrowLeft,
   HiOutlineExclamationCircle,
@@ -18,10 +17,9 @@ export const EditCourse = () => {
   const { courseId } = useParams();
   const { currentUser } = useSelector((state) => state.user);
   const navigate = useNavigate();
-  const [activeStep, setActiveStep] = useState(1);
+  const [activeStep, setActiveStep] = useState(0); // 0 = show all sections
   const [saveStatus, setSaveStatus] = useState('idle'); // idle | saving | success | error
   const [lastSavedAt, setLastSavedAt] = useState(null);
-  const [saveTick, setSaveTick] = useState(Date.now());
   const [draftRestored, setDraftRestored] = useState(false);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const lastSavedSerializedRef = useRef('');
@@ -30,6 +28,7 @@ export const EditCourse = () => {
     setFormData,
     error,
     loading,
+    setLoading,
     handleChange,
     handleFeatureChange,
     handleCurriculumChange,
@@ -80,6 +79,7 @@ export const EditCourse = () => {
   useEffect(() => {
     const fetchCourse = async () => {
       try {
+        setLoading(true);
         const course = await apiFetch(`/api/v1/courses/${courseId}/`);
         
         // Convert snake_case to camelCase for form
@@ -116,13 +116,15 @@ export const EditCourse = () => {
               setDraftRestored(true);
             }
           }
-        } catch (restoreErr) {
+        } catch {
           // noop
         }
         
         setInitialLoadComplete(true);
       } catch (err) {
         setError(err.message);
+      } finally {
+        setLoading(false);
       }
     };
 
@@ -130,6 +132,16 @@ export const EditCourse = () => {
       fetchCourse();
     }
   }, [courseId, setFormData]);
+
+  // Auto-dismiss draft restored message after 4 seconds
+  useEffect(() => {
+    if (draftRestored) {
+      const timer = setTimeout(() => {
+        setDraftRestored(false);
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [draftRestored]);
 
   const validationErrors = useMemo(() => {
     const errors = {};
@@ -176,30 +188,14 @@ export const EditCourse = () => {
 
   const hasCriticalErrors = sectionErrorCounts[1] > 0 || sectionErrorCounts[2] > 0;
 
-  const getStepValidationMessage = (step) => {
-    if (step === 1) {
-      if (validationErrors.title) return validationErrors.title;
-      if (validationErrors.category) return validationErrors.category;
-      if (validationErrors.shortDescription) return validationErrors.shortDescription;
-      if (validationErrors.description) return validationErrors.description;
-      if (validationErrors.price) return validationErrors.price;
-    }
-    if (step === 2) {
-      if (validationErrors.curriculum) return validationErrors.curriculum;
-      if (validationErrors.weekTitle) return validationErrors.weekTitle;
-      if (validationErrors.lessonTitle) return validationErrors.lessonTitle;
-    }
-    return null;
-  };
-
   const AUTOSAVE_KEY = `${AUTOSAVE_KEY_PREFIX}${courseId}`;
 
   const getLastSavedLabel = () => {
     if (!lastSavedAt) return 'Not saved yet';
-    const sec = Math.max(0, Math.floor((saveTick - lastSavedAt) / 1000));
-    if (sec < 60) return `Last saved ${sec}s ago`;
-    const min = Math.floor(sec / 60);
-    return `Last saved ${min}m ago`;
+    return `Last saved at ${new Date(lastSavedAt).toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+    })}`;
   };
 
   const saveDraftToStorage = () => {
@@ -213,15 +209,10 @@ export const EditCourse = () => {
       lastSavedSerializedRef.current = serialized;
       setLastSavedAt(payload.savedAt);
       setDraftRestored(false);
-    } catch (storageErr) {
+    } catch {
       // noop
     }
   };
-
-  useEffect(() => {
-    const interval = setInterval(() => setSaveTick(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, []);
 
   // Scroll to top when step changes
   useEffect(() => {
@@ -246,42 +237,6 @@ export const EditCourse = () => {
 
     return () => clearInterval(interval);
   }, [formData, saveStatus, initialLoadComplete]);
-
-  const validateStep = (step) => {
-    const message = getStepValidationMessage(step);
-    if (message) {
-      setError(message);
-      return false;
-    }
-
-    setError(null);
-    return true;
-  };
-
-  const handleNextStep = () => {
-    if (activeStep >= 3) return;
-    if (!validateStep(activeStep)) return;
-    setActiveStep((prev) => Math.min(prev + 1, 3));
-  };
-
-  const handlePreviousStep = () => {
-    setError(null);
-    setActiveStep((prev) => Math.max(prev - 1, 1));
-  };
-
-  const handleStepClick = (step) => {
-    if (step <= activeStep) {
-      setError(null);
-      setActiveStep(step);
-      return;
-    }
-
-    for (let i = activeStep; i < step; i += 1) {
-      if (!validateStep(i)) return;
-    }
-
-    setActiveStep(step);
-  };
 
   const handleSubmit = async (e, { isLive = true } = {}) => {
     e.preventDefault();
@@ -446,80 +401,45 @@ export const EditCourse = () => {
 
         {/* Bottom Action Buttons */}
         <div className="mt-8 flex flex-col items-center justify-center gap-6 pb-8">
-          {/* Save Status */}
-          {(saveStatus !== 'idle' || lastSavedAt) && (
-            <div className="flex items-center space-x-3 flex-wrap justify-center">
-              {saveStatus === 'saving' && (
-                <div className="flex items-center text-brand-green dark:text-brand-yellow text-sm">
-                  <span className="mr-2 h-3 w-3 border-2 border-brand-green border-t-transparent rounded-full animate-spin" />
-                  <span className="font-medium">Saving...</span>
-                </div>
-              )}
-
-              {saveStatus === 'success' && (
-                <div className="flex items-center text-green-600 dark:text-green-200 text-sm">
-                  <HiCheckCircle className="w-4 h-4 mr-2" />
-                  <span className="font-medium">Saved</span>
-                </div>
-              )}
-
-              {saveStatus === 'error' && (
-                <div className="flex items-center text-red-600 dark:text-red-200 text-sm">
-                  <HiOutlineExclamationCircle className="w-4 h-4 mr-2" />
-                  <span className="font-medium">Save failed</span>
-                </div>
-              )}
-
-              {saveStatus === 'idle' && lastSavedAt && (
-                <div className="text-xs text-gray-500 dark:text-gray-400">
-                  {getLastSavedLabel()}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-4 flex-wrap justify-center">
-            {activeStep > 1 && (
-              <button
-                type="button"
-                onClick={handlePreviousStep}
-                disabled={saveStatus === 'saving'}
-                className="px-6 py-2 text-sm font-medium text-brand-green dark:text-brand-yellow hover:text-brand-green/80 dark:hover:text-brand-yellow/80 border border-brand-green dark:border-brand-yellow rounded-lg hover:bg-brand-green/10 dark:hover:bg-brand-yellow/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Previous
-              </button>
+          {/* Save status and Update button */}
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            {/* Save status indicator */}
+            {saveStatus === 'saving' && (
+              <div className="flex items-center text-blue-600 dark:text-blue-200 text-xs">
+                <span className="mr-2 h-3 w-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <span className="font-medium">Updating...</span>
+              </div>
             )}
 
-            {activeStep < 3 && (
-              <button
-                type="button"
-                onClick={handleNextStep}
-                className="px-6 py-2 text-sm font-medium text-white bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 rounded-lg transition-colors"
-              >
-                Next Step
-              </button>
+            {saveStatus === 'success' && (
+              <div className="flex items-center text-green-600 dark:text-green-200 text-xs">
+                <HiCheckCircle className="w-4 h-4 mr-1.5" />
+                <span className="font-medium">Saved!</span>
+              </div>
             )}
 
-            {activeStep === 3 && (
-              <button
-                type="submit"
-                form="course-form"
-                disabled={saveStatus === 'saving' || hasCriticalErrors}
-                className="px-8 py-2 text-sm font-medium text-white bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {saveStatus === 'saving' ? (
-                  <>
-                    <span className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Updating...
-                  </>
-                ) : (
-                  <>
-                    Update Course
-                  </>
-                )}
-              </button>
+            {!saveStatus || saveStatus === 'idle' && (
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                {getLastSavedLabel()}
+              </div>
             )}
+
+            {/* Update Course Button */}
+            <button
+              type="submit"
+              form="course-form"
+              disabled={saveStatus === 'saving' || hasCriticalErrors}
+              className="px-6 py-2 text-sm font-medium text-white bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              {saveStatus === 'saving' ? (
+                <>
+                  <span className="h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Updating...
+                </>
+              ) : (
+                'Update Course'
+              )}
+            </button>
           </div>
         </div>
       </div>

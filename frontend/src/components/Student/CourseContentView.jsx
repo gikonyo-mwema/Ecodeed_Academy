@@ -7,10 +7,10 @@
  * @component
  */
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { Progress, Badge, Accordion, Avatar, Tooltip, Card, Button } from 'flowbite-react';
+import { Progress, Badge, Avatar, Card, Button } from 'flowbite-react';
 import { 
   HiPlay, 
   HiCheckCircle, 
@@ -22,7 +22,6 @@ import {
   HiBookOpen,
   HiAcademicCap,
   HiUsers,
-  HiChatAlt,
   HiChevronRight,
   HiDocumentText,
   HiOutlineDocumentDownload,

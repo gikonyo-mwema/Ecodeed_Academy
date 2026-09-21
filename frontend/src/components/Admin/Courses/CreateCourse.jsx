@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { CourseForm } from './CourseForm';
@@ -6,7 +6,6 @@ import { useCourseForm } from './useCourseForm';
 import { Unauthorized } from './Unauthorized';
 import { apiFetch } from '../../../utils/api';
 import {
-  HiOutlinePlus,
   HiOutlineX,
   HiOutlineArrowLeft,
   HiOutlineExclamationCircle,
@@ -17,7 +16,7 @@ export const CreateCourse = () => {
   const AUTOSAVE_KEY = 'course-draft-create-v1';
   const { currentUser } = useSelector((state) => state.user);
   const navigate = useNavigate();
-  const [activeStep, setActiveStep] = useState(1);
+  const [activeStep, setActiveStep] = useState(0); // 0 = show all sections
   const [saveStatus, setSaveStatus] = useState('idle'); // idle | saving | success | error
   const [lastSavedAt, setLastSavedAt] = useState(null);
   const [draftRestored, setDraftRestored] = useState(false);
@@ -118,22 +117,6 @@ export const CreateCourse = () => {
 
   const hasCriticalErrors = sectionErrorCounts[1] > 0 || sectionErrorCounts[2] > 0;
 
-  const getStepValidationMessage = (step) => {
-    if (step === 1) {
-      if (validationErrors.title) return validationErrors.title;
-      if (validationErrors.category) return validationErrors.category;
-      if (validationErrors.shortDescription) return validationErrors.shortDescription;
-      if (validationErrors.description) return validationErrors.description;
-      if (validationErrors.price) return validationErrors.price;
-    }
-    if (step === 2) {
-      if (validationErrors.curriculum) return validationErrors.curriculum;
-      if (validationErrors.weekTitle) return validationErrors.weekTitle;
-      if (validationErrors.lessonTitle) return validationErrors.lessonTitle;
-    }
-    return null;
-  };
-
   const getLastSavedLabel = () => {
     if (!lastSavedAt) return 'Not saved yet';
     const sec = Math.max(0, Math.floor((Date.now() - lastSavedAt) / 1000));
@@ -167,7 +150,7 @@ export const CreateCourse = () => {
       lastSavedSerializedRef.current = serialized;
       setLastSavedAt(payload.savedAt);
       setDraftRestored(false);
-    } catch (storageErr) {
+    } catch {
       // noop
     }
   };
@@ -183,10 +166,20 @@ export const CreateCourse = () => {
         lastSavedSerializedRef.current = JSON.stringify(parsed.formData);
         setDraftRestored(true);
       }
-    } catch (restoreErr) {
+    } catch {
       // noop
     }
   }, [setFormData]);
+
+  // Auto-dismiss draft restored message after 4 seconds
+  useEffect(() => {
+    if (draftRestored) {
+      const timer = setTimeout(() => {
+        setDraftRestored(false);
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [draftRestored]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -199,42 +192,6 @@ export const CreateCourse = () => {
 
     return () => clearInterval(interval);
   }, [formData, saveStatus]);
-
-  const validateStep = (step) => {
-    const message = getStepValidationMessage(step);
-    if (message) {
-      setError(message);
-      return false;
-    }
-
-    setError(null);
-    return true;
-  };
-
-  const handleNextStep = () => {
-    if (activeStep >= 3) return;
-    if (!validateStep(activeStep)) return;
-    setActiveStep((prev) => Math.min(prev + 1, 3));
-  };
-
-  const handlePreviousStep = () => {
-    setError(null);
-    setActiveStep((prev) => Math.max(prev - 1, 1));
-  };
-
-  const handleStepClick = (step) => {
-    if (step <= activeStep) {
-      setError(null);
-      setActiveStep(step);
-      return;
-    }
-
-    for (let i = activeStep; i < step; i += 1) {
-      if (!validateStep(i)) return;
-    }
-
-    setActiveStep(step);
-  };
 
   const handleSubmit = async (e, { isLive = true } = {}) => {
     e.preventDefault();
@@ -264,6 +221,7 @@ export const CreateCourse = () => {
         target_audience: formData.targetAudience || [],
         price: Number(formData.price) || 0,
         status: isLive ? 'LIVE' : 'DRAFT',
+        icon_name: formData.iconName,
       };
 
       await apiFetch('/api/v1/courses/', {
@@ -319,14 +277,6 @@ export const CreateCourse = () => {
           </p>
         </div>
 
-        {/* Progress indicator */}
-        <div className="mb-6 flex items-center space-x-2">
-          <div className="flex-1 h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-            <div className="h-full bg-blue-600 rounded-full transition-all duration-500" style={{ width: `${(activeStep / 3) * 100}%` }} />
-          </div>
-          <span className="text-xs text-gray-500 dark:text-gray-300 font-medium">Step {activeStep} of 3</span>
-        </div>
-
         {/* Error banner */}
         {error && saveStatus !== 'saving' && (
           <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 rounded-xl flex items-start">
@@ -347,43 +297,7 @@ export const CreateCourse = () => {
 
         {/* Main form */}
         <div className="bg-gray-50 dark:bg-brand-blue/80 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
-          {/* Guided step header */}
-          <div className="border-b border-gray-200 dark:border-gray-700 bg-white/70 dark:bg-brand-blue/90 px-6 py-3">
-            <div className="flex space-x-6">
-              {[
-                { id: 1, label: 'Basic Information' },
-                { id: 2, label: 'Curriculum' },
-                { id: 3, label: 'Advanced Settings' },
-              ].map((step) => {
-                const isActive = activeStep === step.id;
-                const isCompleted = activeStep > step.id;
 
-                return (
-                  <button
-                    key={step.id}
-                    type="button"
-                    onClick={() => handleStepClick(step.id)}
-                    className={`text-sm font-medium pb-3 px-1 border-b-2 transition-colors ${
-                      isActive
-                        ? 'text-blue-600 border-blue-600'
-                        : isCompleted
-                          ? 'text-green-600 border-green-600'
-                          : 'text-gray-500 dark:text-gray-400 border-transparent hover:text-gray-700 dark:hover:text-gray-200'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      {step.label}
-                      {sectionErrorCounts[step.id] > 0 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-200">
-                          {sectionErrorCounts[step.id]}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           {draftRestored && (
             <div className="mx-6 mt-4 px-4 py-2 rounded-lg text-xs bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 border border-green-200 dark:border-green-800/40">
@@ -434,133 +348,60 @@ export const CreateCourse = () => {
           />
         </div>
 
-        {/* Tips section */}
-        <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-blue-50/50 dark:bg-blue-900/20 rounded-xl p-4 border border-blue-100 dark:border-blue-800/40">
-            <div className="flex items-start space-x-3">
-              <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <HiOutlinePlus className="w-4 h-4 text-blue-600" />
-              </div>
-              <div>
-                <h4 className="text-sm font-medium text-blue-900 dark:text-blue-200">Pro Tip</h4>
-                <p className="text-xs text-blue-700 dark:text-blue-300 mt-1">
-                  Add a compelling course title to attract more students.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-purple-50/50 dark:bg-purple-900/20 rounded-xl p-4 border border-purple-100 dark:border-purple-800/40">
-            <div className="flex items-start space-x-3">
-              <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <HiCheckCircle className="w-4 h-4 text-purple-600" />
-              </div>
-              <div>
-                <h4 className="text-sm font-medium text-purple-900 dark:text-purple-200">Completion</h4>
-                <p className="text-xs text-purple-700 dark:text-purple-300 mt-1">
-                  Fill out all sections for a complete course experience.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-green-50/50 dark:bg-green-900/20 rounded-xl p-4 border border-green-100 dark:border-green-800/40">
-            <div className="flex items-start space-x-3">
-              <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <HiOutlinePlus className="w-4 h-4 text-green-600" />
-              </div>
-              <div>
-                <h4 className="text-sm font-medium text-green-900 dark:text-green-200">Curriculum</h4>
-                <p className="text-xs text-green-700 dark:text-green-300 mt-1">
-                  Start with one week and add more as you go.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div className="mt-4 text-center">
           <p className="text-xs text-gray-400 dark:text-gray-300">
-            {activeStep < 3
-              ? 'Complete this step to continue to the next section.'
-              : 'Your course will be created when you click "Create Course"'}
+            Scroll down to complete all sections and create your course.
           </p>
         </div>
 
         {/* Footer with buttons and save status */}
-        <div className="mt-8 bg-gray-50 dark:bg-brand-blue/80 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 px-6 py-6">
-          <div className="flex flex-col items-center gap-4">
-            {/* Save status indicators */}
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              {saveStatus === 'saving' && (
-                <div className="flex items-center text-blue-600 dark:text-blue-200 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-lg border border-blue-100 dark:border-blue-800/40">
-                  <span className="mr-2 h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                  <span className="text-sm font-medium">Creating course...</span>
-                </div>
-              )}
+        <div className="mt-6 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 px-4 py-4">
+          {/* Save status and button in single row */}
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            {/* Save status indicator */}
+            {saveStatus === 'saving' && (
+              <div className="flex items-center text-blue-600 dark:text-blue-200 text-xs">
+                <span className="mr-2 h-3 w-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <span className="font-medium">Creating...</span>
+              </div>
+            )}
 
-              {saveStatus === 'success' && (
-                <div className="flex items-center text-green-600 dark:text-green-200 bg-green-50 dark:bg-green-900/30 px-4 py-2 rounded-lg border border-green-100 dark:border-green-800/40">
-                  <HiCheckCircle className="w-4 h-4 mr-2" />
-                  <span className="text-sm font-medium">Course created!</span>
-                </div>
-              )}
+            {saveStatus === 'success' && (
+              <div className="flex items-center text-green-600 dark:text-green-200 text-xs">
+                <HiCheckCircle className="w-4 h-4 mr-1.5" />
+                <span className="font-medium">Saved!</span>
+              </div>
+            )}
 
-              {saveStatus === 'error' && (
-                <div className="flex items-center text-red-600 dark:text-red-200 bg-red-50 dark:bg-red-900/30 px-4 py-2 rounded-lg border border-red-100 dark:border-red-800/40">
-                  <HiOutlineExclamationCircle className="w-4 h-4 mr-2" />
-                  <span className="text-sm font-medium">Creation failed</span>
-                </div>
-              )}
+            {saveStatus === 'error' && (
+              <div className="flex items-center text-red-600 dark:text-red-200 text-xs">
+                <HiOutlineExclamationCircle className="w-4 h-4 mr-1.5" />
+                <span className="font-medium">Error</span>
+              </div>
+            )}
 
-              <div className="text-xs text-gray-600 dark:text-gray-300 px-3 py-2 rounded-lg bg-gray-100/70 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700">
+            {!saveStatus || saveStatus === 'idle' && (
+              <div className="text-xs text-gray-500 dark:text-gray-400">
                 {getLastSavedLabel()}
               </div>
-            </div>
+            )}
 
-            {/* Action buttons */}
-            <div className="flex items-center justify-center gap-3 flex-wrap">
-              {activeStep > 1 && (
-                <button
-                  type="button"
-                  onClick={handlePreviousStep}
-                  disabled={saveStatus === 'saving'}
-                  className="inline-flex items-center px-6 py-3 bg-transparent border border-brand-green text-brand-green font-medium rounded-xl hover:bg-brand-green hover:text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                >
-                  Previous
-                </button>
-              )}
-
-              {activeStep < 3 ? (
-                <button
-                  type="button"
-                  onClick={handleNextStep}
-                  className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-brand-green to-brand-yellow text-white font-medium rounded-xl hover:from-brand-green/90 hover:to-brand-yellow/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green transition-all shadow-sm hover:shadow-md"
-                >
-                  Next Step
-                  <HiOutlinePlus className="w-4 h-4 ml-2" />
-                </button>
+            {/* Create Course Button */}
+            <button
+              type="submit"
+              form="course-form"
+              disabled={saveStatus === 'saving' || hasCriticalErrors}
+              className="inline-flex items-center px-6 py-2 bg-gradient-to-r from-brand-green to-brand-yellow text-white font-medium text-sm rounded-lg hover:from-brand-green/90 hover:to-brand-yellow/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-green disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
+            >
+              {saveStatus === 'saving' ? (
+                <>
+                  <span className="mr-2 h-3 w-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Creating...
+                </>
               ) : (
-                <button
-                  type="submit"
-                  form="course-form"
-                  disabled={saveStatus === 'saving' || hasCriticalErrors}
-                  className="inline-flex items-center px-8 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-medium rounded-xl hover:from-blue-700 hover:to-blue-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm hover:shadow-md"
-                >
-                  {saveStatus === 'saving' ? (
-                    <>
-                      <span className="mr-2 h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    <>
-                      <HiOutlinePlus className="w-4 h-4 mr-2" />
-                      Create Course
-                    </>
-                  )}
-                </button>
+                'Create Course'
               )}
-            </div>
+            </button>
           </div>
         </div>
       </div>

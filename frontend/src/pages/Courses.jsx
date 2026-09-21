@@ -93,14 +93,12 @@
  */
 
 import { useEffect, useState } from 'react';
-import { useSelector } from 'react-redux';
+import PropTypes from 'prop-types';
 import { 
   HiOutlineTrendingUp,
   HiOutlineDocumentText,
   HiOutlineShieldCheck,
-  HiOutlineBadgeCheck,
   HiOutlineGlobe,
-  HiOutlineClock,
   HiOutlineVideoCamera,
   HiOutlineUsers
 } from 'react-icons/hi';
@@ -117,40 +115,6 @@ const categoryIcons = {
   coaching: { icon: HiOutlineUsers, color: 'from-green-500 to-emerald-400', bg: 'bg-green-50' },
   compliance: { icon: HiOutlineShieldCheck, color: 'from-indigo-500 to-blue-400', bg: 'bg-indigo-50' },
   licensing: { icon: HiOutlineDocumentText, color: 'from-yellow-500 to-amber-400', bg: 'bg-yellow-50' }
-};
-
-// Enhanced section configurations
-const sectionConfigs = {
-  specialized: {
-    title: 'Specialized Courses',
-    subtitle: 'Deep dive into specific environmental disciplines',
-    gradient: 'from-blue-600 to-cyan-600',
-    icon: HiOutlineTrendingUp
-  },
-  compliance: {
-    title: 'Compliance & Auditing',
-    subtitle: 'Master regulatory requirements and audit procedures',
-    gradient: 'from-indigo-600 to-blue-600',
-    icon: HiOutlineShieldCheck
-  },
-  masterclass: {
-    title: 'Free Masterclasses',
-    subtitle: 'Expert-led sessions to accelerate your knowledge',
-    gradient: 'from-purple-600 to-pink-600',
-    icon: HiOutlineGlobe
-  },
-  webinar: {
-    title: 'Weekly Live Webinar',
-    subtitle: 'Join our interactive sessions with industry experts',
-    gradient: 'from-red-600 to-orange-600',
-    icon: HiOutlineVideoCamera
-  },
-  coaching: {
-    title: 'Coaching Sessions',
-    subtitle: 'Personalized guidance for your professional growth',
-    gradient: 'from-green-600 to-emerald-600',
-    icon: HiOutlineUsers
-  }
 };
 
 export default function Courses() {
@@ -171,23 +135,6 @@ export default function Courses() {
           return `${count} enrolled`;
         };
 
-        const calcDuration = (c) => {
-          // Sum lesson durations from modules/curriculum
-          const modules = c.modules || c.curriculum || [];
-          let totalMins = 0;
-          modules.forEach(m => {
-            const lessons = m.lessons || m.items || [];
-            lessons.forEach(l => {
-              totalMins += (typeof l === 'object' ? (l.duration || 0) : 0);
-            });
-          });
-          if (totalMins === 0) return null;
-          if (totalMins < 60) return `${totalMins} min`;
-          const hrs = Math.floor(totalMins / 60);
-          const mins = totalMins % 60;
-          return mins > 0 ? `${hrs}h ${mins}m` : `${hrs} hour${hrs > 1 ? 's' : ''}`;
-        };
-
         const normalize = (c) => ({
           ...c,
           id: c.id || c._id,
@@ -198,7 +145,8 @@ export default function Courses() {
           isPopular: c.is_popular !== undefined ? c.is_popular : c.isPopular,
           features: Array.isArray(c.features) ? c.features : [],
           category: c.category || 'specialized',
-          duration: calcDuration(c),
+          instructor_name: c.instructor_name || c.instructorName || (c.instructor?.first_name ? `${c.instructor.first_name} ${c.instructor.last_name || ''}` : null),
+          instructor: c.instructor || null,
           students: formatEnrollCount(c.enrollment_count || c.enrollmentCount),
         });
 
@@ -226,27 +174,23 @@ export default function Courses() {
   );
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900">
-      {/* Hero Section */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-brand-green via-brand-green/90 to-brand-yellow">
-        {/* Subtle decorative circles instead of grid */}
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-brand-yellow/20 rounded-full blur-3xl"></div>
-        <div className="absolute -bottom-24 -left-24 w-80 h-80 bg-white/10 rounded-full blur-3xl"></div>
-        <div className="relative max-w-7xl mx-auto py-8 md:py-12 px-4 sm:px-6 lg:px-8 text-center">
-          <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold text-white mb-3">
-            Expand Your Environmental
-            <span className="block text-brand-yellow drop-shadow-md">Knowledge</span>
+    <div className="min-h-screen bg-white dark:bg-brand-blue">
+      {/* Minimal Hero - Clean Header */}
+      <div className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-brand-blue">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">
+            Explore Our Courses
           </h1>
-          <p className="text-sm md:text-base text-white/90 max-w-3xl mx-auto">
-            Discover our carefully curated courses designed to advance your environmental expertise
+          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+            {courses.length} courses available
           </p>
         </div>
       </div>
 
-      {/* All Courses */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 pb-20">
+      {/* All Courses - Optimized Grid */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-20">
         {courses.length > 0 ? (
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8 items-start">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">
             {courses.map((course, index) => (
               <CourseCard 
                 key={course.id || index} 
@@ -272,38 +216,38 @@ function CourseCard({ course, category, index }) {
   
   return (
     <div 
-      className="group relative bg-white dark:bg-gray-800 rounded-2xl shadow-xl overflow-hidden hover:shadow-2xl transition-all duration-500 transform hover:-translate-y-2 animate-fade-in-up h-full flex flex-col"
-      style={{ animationDelay: `${index * 100}ms` }}
+      className="group relative bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-xl overflow-hidden transition-all duration-300 transform hover:-translate-y-1 h-full flex flex-col"
+      style={{ animationDelay: `${index * 50}ms` }}
     >
-      {/* Card Header with Gradient */}
-      <div className={`h-2 bg-gradient-to-r ${config.color}`}></div>
+      {/* Card Header Gradient Line */}
+      <div className={`h-1 bg-gradient-to-r from-brand-green to-brand-yellow`}></div>
       
-      {/* Course Thumbnail */}
-      <div className={`relative h-48 ${config.bg} dark:bg-gray-700 flex items-center justify-center overflow-hidden bg-cover bg-center`}
+      {/* Course Thumbnail - Larger */}
+      <div className={`relative h-40 ${config.bg} dark:bg-gray-700 flex items-center justify-center overflow-hidden bg-cover bg-center flex-shrink-0`}
         style={course.image ? { backgroundImage: `url(${course.image})` } : {}}
       >
-        {/* Fallback icon if no image */}
+        {/* Fallback icon */}
         {!course.image && (
           <>
-            <div className={`absolute inset-0 bg-gradient-to-br ${config.color} opacity-10 group-hover:opacity-20 transition-opacity duration-500`}></div>
-            <IconComponent className={`w-20 h-20 text-gray-700 dark:text-gray-300 transform group-hover:scale-110 transition-transform duration-500`} />
+            <div className={`absolute inset-0 bg-gradient-to-br ${config.color} opacity-20 group-hover:opacity-30 transition-opacity duration-300`}></div>
+            <IconComponent className={`w-16 h-16 text-gray-700 dark:text-gray-400`} />
           </>
         )}
         
-        {/* Image overlay for better text contrast */}
+        {/* Image overlay */}
         {course.image && (
-          <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors duration-500"></div>
+          <div className="absolute inset-0 bg-black/20 group-hover:bg-black/30 transition-colors duration-300"></div>
         )}
         
-        {/* Badges */}
-        <div className="absolute top-4 left-4 flex flex-wrap gap-2">
+        {/* Badges - Top Left */}
+        <div className="absolute top-3 left-3 flex flex-wrap gap-2">
           {course.isFree && (
-            <Badge color="success" className="px-3 py-1 text-sm font-semibold shadow-lg">
+            <Badge color="success" className="px-3 py-1 text-xs font-semibold shadow-lg">
               🎓 Free
             </Badge>
           )}
           {course.isPopular && (
-            <Badge color="warning" className="px-3 py-1 text-sm font-semibold shadow-lg">
+            <Badge color="warning" className="px-3 py-1 text-xs font-semibold shadow-lg">
               ⭐ Popular
             </Badge>
           )}
@@ -311,68 +255,46 @@ function CourseCard({ course, category, index }) {
       </div>
 
       {/* Card Content */}
-      <div className="p-6 flex flex-col flex-1">
-        <h3 className="text-2xl font-bold text-gray-800 dark:text-white mb-3 group-hover:text-brand-green dark:group-hover:text-brand-yellow transition-colors line-clamp-2 min-h-[3.5rem]">
+      <div className="p-4 flex flex-col flex-1">
+        {/* Title - Full visibility */}
+        <h3 className="text-base font-bold text-gray-800 dark:text-white mb-2 group-hover:text-brand-green dark:group-hover:text-brand-yellow transition-colors leading-tight">
           {course.title}
         </h3>
-        
-        <p className="text-gray-600 dark:text-gray-300 mb-4 line-clamp-2">
-          {course.shortDescription}
-        </p>
 
-        {/* Meta Info */}
-        <div className="flex flex-wrap gap-4 mb-4 text-sm text-gray-500 dark:text-gray-400">
-          {course.duration && (
-            <div className="flex items-center gap-1">
-              <HiOutlineClock className="w-4 h-4" />
-              <span>{course.duration}</span>
-            </div>
-          )}
-          {course.students && (
-            <div className="flex items-center gap-1">
-              <HiOutlineUsers className="w-4 h-4" />
-              <span>{course.students}</span>
-            </div>
+        {/* Quick Stats Row */}
+        <div className="flex items-center gap-2 mb-2 text-xs text-gray-600 dark:text-gray-400">
+          {/* Instructor */}
+          {course.instructor_name || course.instructor?.first_name ? (
+            <span className="truncate font-medium">
+              By {course.instructor_name || `${course.instructor?.first_name} ${course.instructor?.last_name || ''}`}
+            </span>
+          ) : (
+            <span className="truncate font-medium text-gray-500">By Ecodeed</span>
           )}
         </div>
 
-        {/* Features */}
-        {(course.features || []).length > 0 && (
-          <div className="mb-4">
-            <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-              What you'll learn:
-            </h4>
-            <ul className="space-y-2">
-              {course.features.slice(0, 2).map((feature, idx) => (
-                <li key={idx} className="flex items-start gap-2 text-sm text-gray-600 dark:text-gray-400">
-                  <HiOutlineBadgeCheck className="w-4 h-4 text-brand-green flex-shrink-0 mt-0.5" />
-                  <span className="line-clamp-2">{feature}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+        {/* Students Enrolled */}
+        {course.students && (
+          <p className="text-xs text-gray-500 dark:text-gray-500 mb-3">
+            <HiOutlineUsers className="inline-block mr-1 w-3 h-3" />
+            {course.students}
+          </p>
         )}
 
-        {/* Price and CTA */}
-        <div className="mt-auto pt-4 border-t border-gray-100 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-baseline flex-wrap gap-x-1 gap-y-1">
-            {course.price > 0 && !course.isFree ? (
-              <>
-                <span className="text-2xl font-bold text-gray-800 dark:text-white">
-                  Ksh {Number(course.price).toLocaleString()}
-                </span>
-                <span className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">one-time</span>
-              </>
+        {/* Price & Button */}
+        <div className="mt-auto pt-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between gap-3">
+          <div className="font-bold text-sm text-gray-900 dark:text-white">
+            {course.isFree ? (
+              <span className="text-green-600 dark:text-green-400">Free</span>
             ) : (
-              <span className="text-2xl font-bold text-green-600 dark:text-green-400">Free</span>
+              <span>Ksh {Number(course.price || 0).toLocaleString()}</span>
             )}
           </div>
-          
-          <Link to={`/courses/${course.slug}`} className="w-full sm:w-auto">
+          <Link to={`/courses/${course.slug}`} className="w-auto">
             <Button
               color="none"
-              className="w-full sm:w-auto whitespace-nowrap bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 text-white border-0 hover:shadow-lg transition-all transform hover:-translate-y-0.5 px-4"
-              size="md"
+              size="sm"
+              className="!bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 !text-white !border-0 !font-bold !shadow-md hover:!shadow-lg !transition-all !duration-200 px-3"
             >
               View More →
             </Button>
@@ -382,3 +304,9 @@ function CourseCard({ course, category, index }) {
     </div>
   );
 }
+
+CourseCard.propTypes = {
+  course: PropTypes.object.isRequired,
+  category: PropTypes.string,
+  index: PropTypes.number.isRequired,
+};

@@ -57,15 +57,15 @@ export const DashCourses = () => {
         isPopular: c.is_popular !== undefined ? c.is_popular : c.isPopular,
         shortDescription: c.short_description || c.shortDescription,
         features: Array.isArray(c.features) ? c.features : [],
-        // Instructor name with fallback to creator/admin
+        // Prefer the API's display name; use the platform label for unassigned courses.
         instructor_name: c.instructor_name 
+          || c.instructorName
+          || c.instructor?.name
+          || [c.instructor?.first_name, c.instructor?.last_name].filter(Boolean).join(' ')
           || c.created_by_name 
           || c.created_by?.name
-          || c.created_by?.username
           || c.creator?.name
-          || c.creator?.username
-          || currentUser?.username
-          || 'Admin',
+          || 'Ecodeed',
         enrollment_count: c.enrollment_count ?? 0,
       }));
 
@@ -168,26 +168,34 @@ export const DashCourses = () => {
         <>
           {/* Table */}
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg">
-            <Table hoverable>
+            <Table hoverable className="w-full min-w-[760px] table-fixed">
+              <colgroup>
+                <col className={isAdmin ? 'w-[40%]' : 'w-[52%]'} />
+                {isAdmin && <col className="w-[14%]" />}
+                <col className="w-[8%]" />
+                <col className="w-[8%]" />
+                <col className="w-[12%]" />
+                <col className="w-[18%]" />
+              </colgroup>
               <Table.Head className="bg-gray-50 dark:bg-gray-900">
-                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Course</span>
                 </Table.HeadCell>
                 {isAdmin && (
-                  <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                  <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                     <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Instructor</span>
                   </Table.HeadCell>
                 )}
-                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Price</span>
                 </Table.HeadCell>
-                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Enrolled</span>
                 </Table.HeadCell>
-                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Status</span>
                 </Table.HeadCell>
-                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900">
+                <Table.HeadCell className="bg-gray-50 dark:bg-gray-900 p-2">
                   <span className="text-xs font-semibold text-gray-600 dark:text-gray-400">Actions</span>
                 </Table.HeadCell>
               </Table.Head>
@@ -195,7 +203,7 @@ export const DashCourses = () => {
                 {courses.map((course) => (
                   <Table.Row key={course.id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
                     {/* Course Title */}
-                    <Table.Cell>
+                    <Table.Cell className="p-2 align-top">
                       <button
                         onClick={() => setSelectedCourse(course)}
                         className="text-left hover:text-brand-green transition-colors"
@@ -211,16 +219,16 @@ export const DashCourses = () => {
 
                     {/* Instructor (admin only) */}
                     {isAdmin && (
-                      <Table.Cell>
-                        <p className="text-sm text-gray-600 dark:text-gray-300">
+                      <Table.Cell className="p-2 align-top">
+                        <p className="text-xs text-gray-600 dark:text-gray-300 break-words">
                           {course.instructor_name || 'Not assigned'}
                         </p>
                       </Table.Cell>
                     )}
 
                     {/* Price */}
-                    <Table.Cell>
-                      <p className="text-sm text-gray-600 dark:text-gray-300">
+                    <Table.Cell className="p-1.5 align-top">
+                      <p className="text-[11px] text-gray-600 dark:text-gray-300">
                         {course.is_free ? (
                           <span className="text-gray-500">Free</span>
                         ) : (
@@ -230,20 +238,20 @@ export const DashCourses = () => {
                     </Table.Cell>
 
                     {/* Enrolled Count */}
-                    <Table.Cell>
-                      <p className="text-sm font-medium text-gray-900 dark:text-white">
+                    <Table.Cell className="p-1.5 align-top">
+                      <p className="text-[11px] font-medium text-gray-900 dark:text-white">
                         {course.enrollment_count}
                       </p>
                     </Table.Cell>
 
                     {/* Status */}
-                    <Table.Cell>
+                    <Table.Cell className="p-1.5 align-top">
                       <div className="flex gap-1">
                         <select
                           value={course.status}
                           onChange={(e) => handleStatusChange(course.id, e.target.value)}
                           disabled={updatingCourseId === course.id}
-                          className="text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="w-full text-[11px] px-1 py-0.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {STATUS_OPTIONS.map(option => (
                             <option key={option.value} value={option.value}>
@@ -258,17 +266,17 @@ export const DashCourses = () => {
                     </Table.Cell>
 
                     {/* Actions */}
-                    <Table.Cell>
-                      <div className="flex gap-2">
+                    <Table.Cell className="p-1.5 align-top">
+                      <div className="flex items-center gap-1 whitespace-nowrap">
                         <button
                           onClick={() => setSelectedCourse(course)}
-                          className="text-sm text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors"
+                          className="text-xs text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors"
                         >
                           View
                         </button>
                         <span className="text-gray-300 dark:text-gray-600">·</span>
                         <Link to={`/edit-course/${course.id}`}>
-                          <button className="text-sm text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors">
+                          <button className="text-xs text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white transition-colors">
                             Edit
                           </button>
                         </Link>
@@ -278,7 +286,7 @@ export const DashCourses = () => {
                             setShowModal(true);
                             setCourseIdToDelete(course.id);
                           }}
-                          className="text-sm text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 transition-colors"
+                          className="text-xs text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 transition-colors"
                         >
                           Delete
                         </button>

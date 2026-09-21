@@ -140,27 +140,17 @@
  * navigate(`/learn/${course.slug}/${lesson.id}`);
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import ReactPlayer from 'react-player';
 import DOMPurify from 'dompurify';
 import { 
   HiOutlineChevronLeft, 
-  HiOutlineChevronRight,
   HiOutlineCheckCircle, 
-  HiOutlinePlay, 
-  HiOutlineDocumentText,
-  HiOutlineDownload,
-  HiOutlineClipboardList,
-  HiOutlineExternalLink,
   HiOutlineBookOpen,
-  HiOutlineAcademicCap,
   HiMenu,
   HiX,
-  HiOutlineClock,
-  HiOutlineLightBulb,
-  HiOutlineLink
 } from 'react-icons/hi';
 import { apiFetch } from '../utils/api';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -190,11 +180,12 @@ export default function LearningPlayer() {
   const [currentModuleIndex, setCurrentModuleIndex] = useState(0);
   const [completedLessons, setCompletedLessons] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeTab, setActiveTab] = useState('content');
-  const [videoProgress, setVideoProgress] = useState(0);
+  const [, setActiveTab] = useState('content');
+  const [, setVideoProgress] = useState(0);
   const [showSidebar, setShowSidebar] = useState(window.innerWidth >= 768);
   const [expandedWeek, setExpandedWeek] = useState(0);
   const [expandedSection, setExpandedSection] = useState('lessons');
+  const lessonContentRef = useRef(null);
 
   // Flatten all lessons for navigation
   const allLessons = useMemo(() => {
@@ -304,6 +295,12 @@ export default function LearningPlayer() {
     if (window.innerWidth < 768) setShowSidebar(false);
   };
 
+  useEffect(() => {
+    if (currentLesson?.id && lessonContentRef.current) {
+      lessonContentRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [currentLesson?.id]);
+
   const isLessonCompleted = (id) => completedLessons.includes(id);
 
   const markComplete = async () => {
@@ -353,17 +350,6 @@ export default function LearningPlayer() {
       setCurrentLesson(nextLesson);
       setCurrentModuleIndex(nextLesson.moduleIndex);
       setActiveTab('content');
-    }
-  };
-
-  const goToNextModule = () => {
-    if (course?.modules && currentModuleIndex < course.modules.length - 1) {
-      const nextModule = course.modules[currentModuleIndex + 1];
-      if (nextModule.lessons?.length > 0) {
-        setCurrentLesson(nextModule.lessons[0]);
-        setCurrentModuleIndex(currentModuleIndex + 1);
-        setActiveTab('content');
-      }
     }
   };
 
@@ -636,7 +622,7 @@ export default function LearningPlayer() {
         </div>
 
         {/* Lesson Content Area - Scrollable */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={lessonContentRef} className="flex-1 overflow-y-auto">
           <div className="max-w-4xl mx-auto px-6 py-8">
             {/* Lesson Header */}
             <div className="mb-8">
@@ -769,7 +755,7 @@ export default function LearningPlayer() {
           </div>
         </div>
 
-        <style jsx>{`
+        <style>{`
           .lesson-content,
           .lesson-content * {
             color: inherit;
