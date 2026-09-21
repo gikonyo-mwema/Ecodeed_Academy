@@ -24,7 +24,7 @@
  * @author Gikonyo Mwema
  */
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { Table, Button, Alert, Badge, Spinner, Select, TextInput, Modal } from 'flowbite-react';
 import {
@@ -38,15 +38,21 @@ import TipTapEditor from '../Editor/TipTapEditor';
 
 const AUDIENCE_OPTIONS = [
   { value: '', label: 'Select audience...' },
+  { value: 'individual', label: '✉️ Specific Recipients' },
   { value: 'newsletter', label: '📬 Newsletter Subscribers' },
   { value: 'all_users', label: '👥 All Registered Users' },
   { value: 'all_students', label: '🎓 All Students' },
   { value: 'all_mentors', label: '🧑‍🏫 All Instructors / Mentors' },
   { value: 'course_students', label: '📚 Students in a Specific Course' },
+  { value: 'leads', label: '🎯 Consented Course Leads' },
+  { value: 'course_leads', label: '🎯 Consented Leads for a Course' },
 ];
 
 const STATUS_BADGE = {
   draft: { color: 'gray', icon: HiPencilAlt, label: 'Draft' },
+  scheduled: { color: 'info', icon: HiClock, label: 'Scheduled' },
+  approval_required: { color: 'warning', icon: HiClock, label: 'Approval Required' },
+  cancelled: { color: 'gray', icon: HiExclamationCircle, label: 'Cancelled' },
   sending: { color: 'warning', icon: HiClock, label: 'Sending' },
   sent: { color: 'success', icon: HiCheckCircle, label: 'Sent' },
   failed: { color: 'failure', icon: HiExclamationCircle, label: 'Failed' },
@@ -65,10 +71,16 @@ export default function DashNewsletter() {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [audienceType, setAudienceType] = useState('');
+  const [recipientEmails, setRecipientEmails] = useState('');
+  const [leadStatus, setLeadStatus] = useState('');
   const [courseId, setCourseId] = useState('');
+  const [scheduledAt, setScheduledAt] = useState('');
   const [courses, setCourses] = useState([]);
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState(null); // { type: 'success'|'failure', message }
+  const [previewResult, setPreviewResult] = useState(null);
+  const [testEmail, setTestEmail] = useState('');
+  const [testing, setTesting] = useState(false);
 
   // ── Campaign history state ──
   const [campaigns, setCampaigns] = useState([]);
@@ -82,14 +94,10 @@ export default function DashNewsletter() {
     const fetchStats = async () => {
       try {
         setLoading(true);
-        const response = await fetch('/api/v1/messages/newsletter/stats', {
-          credentials: 'include',
-        });
-        if (!response.ok) throw new Error('Failed to fetch newsletter statistics');
-        const data = await response.json();
+        const data = await apiFetch('/api/v1/messages/newsletter/stats');
         setStats(data.data);
       } catch (err) {
-        setError(err.message);
+        setError(err?.message || 'Failed to fetch newsletter statistics');
       } finally {
         setLoading(false);
       }
@@ -130,47 +138,61 @@ export default function DashNewsletter() {
 
   // ── Export CSV ──
   const exportSubscribers = () => {
-    try {
-      const csvContent =
-        'data:text/csv;charset=utf-8,' +
-        'Email,Subscribed Date,Source\n' +
-        stats.recentSubscribers
-          .map(
-            (sub) =>
-              `${sub.email},${new Date(sub.subscribedAt).toLocaleDateString()},${sub.source}`
-          )
-          .join('\n');
-      const link = document.createElement('a');
-      link.setAttribute('href', encodeURI(csvContent));
-      link.setAttribute(
-        'download',
-        `newsletter_subscribers_${new Date().toISOString().split('T')[0]}.csv`
-      );
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch (err) {
-      console.error('Export error:', err);
+    window.open('/api/v1/messages/newsletter/export', '_blank', 'noopener,noreferrer');
+  };
+
+  const buildCampaignPayload = () => {
+    const emails = recipientEmails.split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean);
+    const payload = { subject: subject.trim(), body, audience_type: audienceType };
+    if (audienceType === 'course_students' || audienceType === 'course_leads') payload.course = parseInt(courseId, 10);
+    if (audienceType === 'individual') payload.recipient_emails = [...new Set(emails)];
+    if (audienceType === 'leads' || audienceType === 'course_leads') {
+      payload.lead_status = leadStatus;
+      if (audienceType === 'course_leads') payload.lead_course_id = parseInt(courseId, 10);
     }
+    if (scheduledAt) payload.scheduled_at = new Date(scheduledAt).toISOString();
+    return payload;
+  };
+
+  const handlePreview = async () => {
+    try {
+      const data = await apiFetch('/api/v1/messages/broadcast/preview/', { method: 'POST', body: JSON.stringify(buildCampaignPayload()) });
+      setPreviewResult(data);
+    } catch (err) {
+      setSendResult({ type: 'failure', message: err.message || 'Unable to preview audience.' });
+    }
+  };
+
+  const handleTestEmail = async () => {
+    if (!testEmail.trim()) return;
+    setTesting(true);
+    try {
+      const data = await apiFetch('/api/v1/messages/broadcast/test/', { method: 'POST', body: JSON.stringify({ subject, body, email: testEmail.trim() }) });
+      setSendResult({ type: 'success', message: data.message });
+    } catch (err) {
+      setSendResult({ type: 'failure', message: err.message || 'Unable to send test email.' });
+    } finally { setTesting(false); }
   };
 
   // ── Send broadcast ──
   const handleSendBroadcast = async () => {
     if (!subject.trim() || !body.trim() || !audienceType) return;
-    if (audienceType === 'course_students' && !courseId) return;
+    if ((audienceType === 'course_students' || audienceType === 'course_leads') && !courseId) return;
+    const emails = recipientEmails
+      .split(/[\s,;]+/)
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean);
+    if (audienceType === 'individual' && emails.length === 0) return;
+    if (scheduledAt && new Date(scheduledAt) <= new Date()) {
+      setSendResult({ type: 'failure', message: 'Choose a future date and time.' });
+      return;
+    }
 
     setSending(true);
     setSendResult(null);
 
     try {
-      const payload = {
-        subject: subject.trim(),
-        body,
-        audience_type: audienceType,
-      };
-      if (audienceType === 'course_students') {
-        payload.course = parseInt(courseId, 10);
-      }
+      const payload = buildCampaignPayload();
 
       const data = await apiFetch('/api/v1/messages/broadcast/', {
         method: 'POST',
@@ -185,7 +207,11 @@ export default function DashNewsletter() {
       setSubject('');
       setBody('');
       setAudienceType('');
+      setRecipientEmails('');
+      setLeadStatus('');
       setCourseId('');
+      setScheduledAt('');
+      setPreviewResult(null);
       // Refresh history if open
       if (showHistory) fetchCampaigns();
     } catch (err) {
@@ -234,7 +260,8 @@ export default function DashNewsletter() {
     body.trim() &&
     body !== '<p><br></p>' &&
     audienceType &&
-    (audienceType !== 'course_students' || courseId);
+    ((audienceType !== 'course_students' && audienceType !== 'course_leads') || courseId) &&
+    (audienceType !== 'individual' || recipientEmails.trim());
 
   return (
     <div className="w-full max-w-7xl mx-auto p-4">
@@ -293,7 +320,8 @@ export default function DashNewsletter() {
                 value={audienceType}
                 onChange={(e) => {
                   setAudienceType(e.target.value);
-                  if (e.target.value !== 'course_students') setCourseId('');
+                  if (!['course_students', 'course_leads'].includes(e.target.value)) setCourseId('');
+                  if (!['leads', 'course_leads'].includes(e.target.value)) setLeadStatus('');
                 }}
                 required
               >
@@ -306,7 +334,7 @@ export default function DashNewsletter() {
             </div>
 
             {/* Course picker (conditional) */}
-            {audienceType === 'course_students' && (
+            {['course_students', 'course_leads'].includes(audienceType) && (
               <div>
                 <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
                   Select Course *
@@ -326,6 +354,40 @@ export default function DashNewsletter() {
               </div>
             )}
 
+            {['leads', 'course_leads'].includes(audienceType) && (
+              <div>
+                <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                  Lead status
+                </label>
+                <Select value={leadStatus} onChange={(e) => setLeadStatus(e.target.value)}>
+                  <option value="">All consented leads</option>
+                  <option value="pending">Pending</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="interested">Interested</option>
+                  <option value="not_interested">Not Interested</option>
+                </Select>
+              </div>
+            )}
+
+            {audienceType === 'individual' && (
+              <div>
+                <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                  Recipient email addresses *
+                </label>
+                <textarea
+                  value={recipientEmails}
+                  onChange={(e) => setRecipientEmails(e.target.value)}
+                  placeholder="person@example.com, another@example.com"
+                  rows={3}
+                  required
+                  className="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm text-gray-900 focus:border-cyan-500 focus:ring-cyan-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Separate addresses with commas, spaces, semicolons, or new lines.
+                </p>
+              </div>
+            )}
+
             {/* Subject line */}
             <div>
               <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
@@ -340,6 +402,27 @@ export default function DashNewsletter() {
               />
             </div>
 
+            <div className="flex flex-col gap-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700 sm:flex-row sm:items-end">
+              <div className="flex-1">
+                <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                  Test email address
+                </label>
+                <TextInput type="email" value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="admin@example.com" />
+              </div>
+              <Button color="gray" disabled={!subject.trim() || !body.trim() || !testEmail.trim() || testing} onClick={handleTestEmail}>
+                {testing ? 'Sending test...' : 'Send Test'}
+              </Button>
+              <Button color="light" disabled={!isComposeValid} onClick={handlePreview}>
+                Preview Audience
+              </Button>
+            </div>
+            {previewResult && (
+              <Alert color={previewResult.requires_approval ? 'warning' : 'info'}>
+                Audience preview: <strong>{previewResult.count}</strong> recipient(s).
+                {previewResult.requires_approval && ' Approval will be required before sending.'}
+              </Alert>
+            )}
+
             {/* Rich text body */}
             <div>
               <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
@@ -351,6 +434,51 @@ export default function DashNewsletter() {
                 placeholder="Write your email content here…"
                 minHeight="200px"
               />
+            </div>
+
+            {/* Send timing */}
+            <div>
+              <label className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                Send timing
+              </label>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    name="send-timing"
+                    checked={!scheduledAt}
+                    onChange={() => setScheduledAt('')}
+                  />
+                  Send as soon as possible
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="radio"
+                    name="send-timing"
+                    checked={Boolean(scheduledAt)}
+                    onChange={() => {
+                      if (!scheduledAt) {
+                        const defaultTime = new Date(Date.now() + 60 * 60 * 1000);
+                        defaultTime.setSeconds(0, 0);
+                        const localValue = new Date(
+                          defaultTime.getTime() - defaultTime.getTimezoneOffset() * 60000
+                        ).toISOString().slice(0, 16);
+                        setScheduledAt(localValue);
+                      }
+                    }}
+                  />
+                  Schedule for later
+                </label>
+                {scheduledAt && (
+                  <TextInput
+                    type="datetime-local"
+                    value={scheduledAt}
+                    min={new Date(Date.now() + 60 * 1000).toISOString().slice(0, 16)}
+                    onChange={(e) => setScheduledAt(e.target.value)}
+                    required
+                  />
+                )}
+              </div>
             </div>
 
             {/* Action buttons */}
@@ -379,7 +507,9 @@ export default function DashNewsletter() {
                   setSubject('');
                   setBody('');
                   setAudienceType('');
+                  setRecipientEmails('');
                   setCourseId('');
+                  setScheduledAt('');
                   setSendResult(null);
                 }}
               >
@@ -596,6 +726,26 @@ export default function DashNewsletter() {
                             >
                               <HiEye className="h-4 w-4" />
                             </Button>
+                            {(c.status === 'scheduled' || c.status === 'approval_required') && (
+                              <Button size="xs" color="failure" className="ml-2" onClick={async () => {
+                                try {
+                                  await apiFetch(`/api/v1/messages/broadcast/${c.id}/cancel/`, { method: 'POST' });
+                                  fetchCampaigns();
+                                } catch (err) { setSendResult({ type: 'failure', message: err.message }); }
+                              }}>
+                                Cancel
+                              </Button>
+                            )}
+                            {c.status === 'approval_required' && (
+                              <Button size="xs" color="green" className="ml-2" onClick={async () => {
+                                try {
+                                  await apiFetch(`/api/v1/messages/broadcast/${c.id}/approve/`, { method: 'POST' });
+                                  fetchCampaigns();
+                                } catch (err) { setSendResult({ type: 'failure', message: err.message }); }
+                              }}>
+                                Approve
+                              </Button>
+                            )}
                           </Table.Cell>
                         </Table.Row>
                       );

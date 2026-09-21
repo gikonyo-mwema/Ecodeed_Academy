@@ -142,6 +142,7 @@ function CallToAction({
 }) {
   const [email, setEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState('');
+  const [newsletterMessage, setNewsletterMessage] = useState('');
 
   // Handle newsletter signup
   const handleNewsletterSubmit = async (e) => {
@@ -149,6 +150,7 @@ function CallToAction({
     if (!email.trim()) return;
 
     setNewsletterStatus('subscribing');
+    setNewsletterMessage('');
     
     try {
       const response = await fetch('/api/v1/messages/newsletter/subscribe', {
@@ -160,17 +162,22 @@ function CallToAction({
         body: JSON.stringify({ email: email.trim() }),
       });
 
+      const result = await response.json().catch(() => ({}));
+
       if (response.ok) {
         setNewsletterStatus('success');
+        setNewsletterMessage(result.message || 'Please check your email to confirm your subscription.');
         setEmail('');
         setTimeout(() => setNewsletterStatus(''), 8000);
       } else {
         setNewsletterStatus('error');
+        setNewsletterMessage(result.message || 'We could not subscribe you right now. Please try again.');
         setTimeout(() => setNewsletterStatus(''), 5000);
       }
     } catch (error) {
       console.error('Newsletter subscription error:', error);
       setNewsletterStatus('error');
+      setNewsletterMessage('We could not subscribe you right now. Please try again.');
       setTimeout(() => setNewsletterStatus(''), 5000);
     }
   };
@@ -189,7 +196,7 @@ function CallToAction({
       
       case 'newsletter':
         return {
-          title: title || 'Stay Connected with Our Updates! 🌟',
+          title: title || 'Stay informed. Stay ahead.',
           subtitle: subtitle || 'Join our newsletter for industry insights and exclusive offers.',
           showNewsletterOnly: true,
           icon: <FiMail className="text-2xl" />
@@ -263,77 +270,64 @@ function CallToAction({
   // Newsletter CTA
   if (type === 'newsletter') {
     return (
-      <section className={`rounded-2xl shadow-xl overflow-hidden ${className}`}>
-        <div className="bg-gradient-to-r from-brand-green to-brand-yellow text-white">
-          <div className="p-6 md:p-8 text-center">
-            <div className="flex flex-col items-center mb-6">
-              <div className="bg-brand-yellow p-3 rounded-full mb-4">
-                {config.icon}
-              </div>
-              <div className="max-w-2xl">
-                <h2 className="text-xl md:text-2xl font-bold mb-2">{config.title}</h2>
-                <p className="opacity-90 text-sm md:text-base">{config.subtitle}</p>
-              </div>
+      <section className={`relative overflow-hidden rounded-2xl bg-brand-blue shadow-xl ${className}`}>
+        <div className="absolute -right-20 -top-24 h-64 w-64 rounded-full border-[28px] border-brand-green/20" />
+        <div className="absolute -bottom-32 left-1/3 h-64 w-64 rounded-full border-[28px] border-brand-yellow/10" />
+
+        <div className="relative grid gap-8 p-6 md:grid-cols-[1fr_1.15fr] md:items-center md:p-10 lg:gap-14">
+          <div className="text-white">
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-yellow text-brand-blue shadow-lg shadow-black/10">
+              {config.icon}
             </div>
-            
-            <div className="grid md:grid-cols-2 gap-6 items-start max-w-4xl mx-auto">
-              <div className="space-y-3 text-left">
-                <h3 className="text-lg font-semibold text-brand-yellow text-center md:text-left">What You'll Get:</h3>
-                <ul className="space-y-2 text-sm">
-                  <li className="flex items-center gap-2">
-                    <FiCheckCircle className="text-brand-yellow flex-shrink-0" />
-                    Industry insights and updates
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <FiCheckCircle className="text-brand-yellow flex-shrink-0" />
-                    Exclusive offers and promotions
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <FiCheckCircle className="text-brand-yellow flex-shrink-0" />
-                    Early access to new services
-                  </li>
-                </ul>
-              </div>
-              
-              <div className="bg-white/10 backdrop-blur-sm rounded-xl p-4 border border-white/20">
-                <form onSubmit={handleNewsletterSubmit} className="space-y-3">
-                  <div className="relative">
-                    <input
-                      type="email"
-                      placeholder="Enter your email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      required
-                      disabled={newsletterStatus === 'subscribing'}
-                      className="w-full px-4 py-3 rounded-full border-0 bg-white/20 text-white placeholder-white/70 focus:outline-none focus:ring-2 focus:ring-brand-yellow"
-                    />
-                    <FiMail className="absolute right-3 top-3.5 text-white/70" />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={newsletterStatus === 'subscribing' || newsletterStatus === 'success'}
-                    className="w-full bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 disabled:opacity-60 text-white font-semibold py-3 rounded-full transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
-                  >
-                    {newsletterStatus === 'subscribing' ? (
-                      <>
-                        <div className="w-4 h-4 border-2 border-t-transparent border-current rounded-full animate-spin"></div>
-                        Subscribing...
-                      </>
-                    ) : newsletterStatus === 'success' ? (
-                      <>
-                        <FiCheckCircle className="text-lg" />
-                        Check your email!
-                      </>
-                    ) : (
-                      'Subscribe Now'
-                    )}
-                  </button>
-                </form>
-                <p className="text-xs text-white/70 mt-2 text-center">
-                  We respect your privacy. Unsubscribe at any time.
-                </p>
-              </div>
+            <p className="mb-3 text-xs font-bold uppercase tracking-[0.18em] text-brand-yellow">Ecodeed Academy</p>
+            <h2 className="max-w-md text-2xl font-bold leading-tight md:text-4xl">{config.title}</h2>
+            <p className="mt-4 max-w-lg text-sm leading-6 text-white/70 md:text-base">{config.subtitle}</p>
+            <ul className="mt-6 grid gap-3 text-sm text-white/85 sm:grid-cols-3 md:grid-cols-1">
+              <li className="flex items-center gap-2"><FiCheckCircle className="flex-shrink-0 text-brand-yellow" /> Industry insights</li>
+              <li className="flex items-center gap-2"><FiCheckCircle className="flex-shrink-0 text-brand-yellow" /> Exclusive offers</li>
+              <li className="flex items-center gap-2"><FiCheckCircle className="flex-shrink-0 text-brand-yellow" /> New service updates</li>
+            </ul>
+          </div>
+
+          <div className="rounded-xl bg-white p-5 shadow-2xl dark:bg-gray-800 md:p-7">
+            <div className="mb-5">
+              <h3 className="text-lg font-bold text-brand-blue dark:text-white">Get the latest updates</h3>
+              <p className="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-300">One useful email at a time. No noise, unsubscribe whenever you like.</p>
             </div>
+            <form onSubmit={handleNewsletterSubmit} className="space-y-3">
+              <label htmlFor="newsletter-email" className="sr-only">Email address</label>
+              <div className="relative">
+                <FiMail className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-300" />
+                <input
+                  id="newsletter-email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  disabled={newsletterStatus === 'subscribing'}
+                  className="w-full rounded-lg border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm text-brand-blue placeholder:text-gray-400 outline-none transition focus:border-brand-green focus:bg-white focus:ring-2 focus:ring-brand-green/20 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:placeholder:text-gray-300 dark:focus:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={newsletterStatus === 'subscribing' || newsletterStatus === 'success'}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-green px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-blue focus:outline-none focus:ring-2 focus:ring-brand-green/30 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {newsletterStatus === 'subscribing' ? (
+                  <><div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> Subscribing...</>
+                ) : newsletterStatus === 'success' ? (
+                  <><FiCheckCircle className="text-lg" /> Confirmation sent</>
+                ) : (
+                  <>Subscribe to updates <FiArrowRight /></>
+                )}
+              </button>
+            </form>
+            {newsletterMessage && (
+              <p className={`mt-3 text-center text-xs leading-5 ${newsletterStatus === 'error' ? 'text-red-600 dark:text-red-300' : 'text-brand-green dark:text-green-300'}`}>
+                {newsletterMessage}
+              </p>
+            )}
           </div>
         </div>
       </section>

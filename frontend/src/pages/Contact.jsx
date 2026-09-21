@@ -140,30 +140,17 @@ const Contact = () => {
         </div>
       </div>
 
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-12 md:py-20">
-        <div className="text-center mb-12">
-          <h1 className={`text-4xl md:text-5xl font-bold mb-4 ${theme === "light" ? "text-brand-blue" : "text-brand-yellow"}`}>
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 md:py-12">
+        <div className="text-center mb-8">
+          <h1 className={`text-3xl md:text-5xl font-bold mb-3 ${theme === "light" ? "text-brand-blue" : "text-brand-yellow"}`}>
             Get in Touch
           </h1>
-          <p className={`text-lg max-w-2xl mx-auto ${theme === "light" ? "text-gray-600" : "text-gray-300"}`}>
+          <p className={`text-base md:text-lg max-w-2xl mx-auto ${theme === "light" ? "text-gray-600" : "text-gray-300"}`}>
             Have questions about our environmental consulting services? Reach out to our team and we'll get back to you promptly.
           </p>
-          <div className="mt-6 max-w-xl mx-auto">
-            <div className={`flex items-center gap-3 p-4 rounded-lg ${theme === "light" ? "bg-brand-green/10 border border-brand-green/20" : "bg-brand-green/20 border border-brand-green/30"}`}>
-              <div className="text-brand-green">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 15.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-              </div>
-              <div className="text-sm">
-                <p className={`font-medium ${theme === "light" ? "text-brand-blue" : "text-white"}`}>
-                  Pro Tip: Subscribe to our newsletter below for updates!
-                </p>
-                <p className={`${theme === "light" ? "text-gray-600" : "text-gray-300"}`}>
-                  Get eco-tips, industry insights, and service announcements directly in your inbox.
-                </p>
-              </div>
-            </div>
+          <div className={`mt-4 inline-flex items-center gap-2 text-sm ${theme === "light" ? "text-brand-green" : "text-brand-yellow"}`}>
+            <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+            <span>Get eco-tips, industry insights, and service announcements in your inbox.</span>
           </div>
         </div>
 
@@ -362,6 +349,7 @@ const Contact = () => {
       {/* Newsletter Signup Section */}
       <CallToAction 
         type="newsletter"
+        className="mx-4 mb-8 sm:mx-6 lg:mx-auto lg:max-w-6xl"
         title="Stay Connected with Ecodeed! 🌱"
         subtitle="Join our newsletter community and be the first to receive weekly eco-friendly tips, environmental news, and exclusive content."
       />

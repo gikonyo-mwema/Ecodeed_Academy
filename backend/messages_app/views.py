@@ -14,7 +14,9 @@ Endpoints (matching the frontend API contracts):
 
 import logging
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
+from django.http import HttpResponse
 from django.template.loader import render_to_string
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -24,6 +26,7 @@ from rest_framework.response import Response
 from .throttles import ContactFormThrottle, NewsletterSubscribeThrottle
 
 from .models import NewsletterSubscriber, EmailCampaign, Announcement
+from leads.models import Lead
 from .serializers import (
     NewsletterSubscribeSerializer,
     ContactMessageSerializer,
@@ -55,6 +58,8 @@ from .tasks import (
     send_course_notification,
     sync_unsubscribe_to_brevo,
 )
+
+CAMPAIGN_APPROVAL_THRESHOLD = 500
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +135,24 @@ def newsletter_subscribe(request):
     # Celery worker will process the email in the background.
     # Even if Brevo is slow or network issues occur, user still gets instant response.
     
-    send_newsletter_confirmation_email.delay(
-        email=email,
-        confirm_url=confirm_url,
-        site_url=site_url,
-    )
+    try:
+        send_newsletter_confirmation_email.delay(
+            email=email,
+            confirm_url=confirm_url,
+            site_url=site_url,
+        )
+    except Exception:
+        logger.exception('Failed to queue newsletter confirmation email for %s', email)
+        return Response(
+            {
+                'message': (
+                    'Your email was saved, but the confirmation email could not be queued. '
+                    'Please try again later.'
+                ),
+                'saved': True,
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
     # ✅ Return success immediately (task is queued, not yet sent)
     # User doesn't wait for email delivery
@@ -400,9 +418,7 @@ def broadcast(request):
     serializer.is_valid(raise_exception=True)
 
     scheduled_at = serializer.validated_data.get('scheduled_at')
-    initial_status = EmailCampaign.Status.SCHEDULED if scheduled_at else EmailCampaign.Status.SENDING
-    campaign = serializer.save(sent_by=request.user, status=initial_status)
-
+    campaign = serializer.save(sent_by=request.user, status=EmailCampaign.Status.DRAFT)
     recipients = _resolve_audience(campaign)
 
     if not recipients:
@@ -412,6 +428,21 @@ def broadcast(request):
             {'message': 'No recipients found for the selected audience.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+    if len(recipients) > CAMPAIGN_APPROVAL_THRESHOLD:
+        campaign.status = EmailCampaign.Status.APPROVAL_REQUIRED
+        campaign.recipient_count = len(recipients)
+        campaign.save(update_fields=['status', 'recipient_count'])
+        return Response({
+            'message': f'Campaign requires approval because it targets {len(recipients)} recipients.',
+            'campaign_id': campaign.id,
+            'recipients_count': len(recipients),
+            'status': campaign.status,
+        }, status=status.HTTP_202_ACCEPTED)
+
+    initial_status = EmailCampaign.Status.SCHEDULED if scheduled_at else EmailCampaign.Status.SENDING
+    campaign.status = initial_status
+    campaign.save(update_fields=['status'])
 
     # ─────────────────────────────────────────────────────────────────────────────
     # ASYNC: Queue bulk broadcast task to Celery
@@ -427,7 +458,7 @@ def broadcast(request):
         campaign_id=campaign.id,
         recipients=recipients,
         subject=campaign.subject,
-        html_content=campaign.body,
+        html_content=_campaign_body_with_footer(campaign.body),
     )
     if scheduled_at:
         send_bulk_broadcast.apply_async(kwargs=task_kwargs, eta=scheduled_at)
@@ -488,6 +519,15 @@ def _resolve_audience(campaign):
             .values_list('email', flat=True)
         )
         return [{'email': email, 'name': ''} for email in subscribers]
+    elif audience == EmailCampaign.AudienceType.INDIVIDUAL:
+        return [{'email': email, 'name': ''} for email in campaign.recipient_emails]
+    elif audience in (EmailCampaign.AudienceType.LEADS, EmailCampaign.AudienceType.COURSE_LEADS):
+        leads = Lead.objects.filter(marketing_consent=True)
+        if audience == EmailCampaign.AudienceType.COURSE_LEADS:
+            leads = leads.filter(course_id=campaign.lead_course_id)
+        if campaign.lead_status:
+            leads = leads.filter(conversion_status=campaign.lead_status)
+        return [{'email': lead.email, 'name': ''} for lead in leads]
     else:
         return []
 
@@ -495,6 +535,89 @@ def _resolve_audience(campaign):
         {'email': u.email, 'name': u.get_full_name()}
         for u in users
     ]
+
+
+@api_view(['POST'])
+@permission_classes([IsAdminUser])
+def campaign_preview(request):
+    serializer = EmailCampaignCreateSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    campaign = serializer.save(sent_by=request.user)
+    recipients = _resolve_audience(campaign)
+    campaign.delete()
+    return Response({
+        'count': len(recipients),
+        'sample': recipients[:20],
+        'requires_approval': len(recipients) > CAMPAIGN_APPROVAL_THRESHOLD,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAdminUser])
+def campaign_test_email(request):
+    subject = request.data.get('subject', '').strip()
+    body = request.data.get('body', '')
+    email = request.data.get('email', '').strip().lower()
+    if not subject or not body or not email:
+        return Response({'message': 'Subject, body, and test email are required.'}, status=400)
+    from rest_framework import serializers as drf_serializers
+    try:
+        email = drf_serializers.EmailField().run_validation(email)
+    except drf_serializers.ValidationError:
+        return Response({'message': 'Enter a valid test email address.'}, status=400)
+    send_transactional_email(
+        to_email=email,
+        to_name=email.split('@')[0],
+        subject=f'[TEST] {subject}',
+        html_content=_campaign_body_with_footer(body),
+    )
+    return Response({'message': f'Test email queued for {email}.'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAdminUser])
+def campaign_action(request, pk, action):
+    try:
+        campaign = EmailCampaign.objects.get(pk=pk)
+    except EmailCampaign.DoesNotExist:
+        return Response({'message': 'Campaign not found.'}, status=404)
+    if action == 'cancel' and campaign.status in (EmailCampaign.Status.SCHEDULED, EmailCampaign.Status.APPROVAL_REQUIRED):
+        campaign.status = EmailCampaign.Status.CANCELLED
+        campaign.save(update_fields=['status'])
+        return Response({'message': 'Campaign cancelled.'})
+    if action == 'approve' and campaign.status == EmailCampaign.Status.APPROVAL_REQUIRED:
+        recipients = _resolve_audience(campaign)
+        campaign.status = EmailCampaign.Status.SCHEDULED if campaign.scheduled_at else EmailCampaign.Status.SENDING
+        campaign.save(update_fields=['status'])
+        task_kwargs = dict(campaign_id=campaign.id, recipients=recipients, subject=campaign.subject, html_content=_campaign_body_with_footer(campaign.body))
+        if campaign.scheduled_at:
+            send_bulk_broadcast.apply_async(kwargs=task_kwargs, eta=campaign.scheduled_at)
+        else:
+            send_bulk_broadcast.delay(**task_kwargs)
+        return Response({'message': 'Campaign approved and queued.'})
+    return Response({'message': 'This campaign cannot be changed in its current state.'}, status=400)
+
+
+@api_view(['GET'])
+@permission_classes([IsAdminUser])
+def newsletter_export(request):
+    subscribers = NewsletterSubscriber.objects.filter(status=NewsletterSubscriber.Status.ACTIVE).order_by('email')
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="newsletter_subscribers.csv"'
+    rows = ['Email,Subscribed Date,Source']
+    rows.extend(f'{s.email},{s.subscribed_at.isoformat()},{s.source}' for s in subscribers)
+    response.content = '\n'.join(rows)
+    return response
+
+
+def _campaign_body_with_footer(body):
+    footer = (
+        f'<hr><p style="font-size:12px;color:#666">'
+        f'You are receiving this email from Ecodeed. '
+        f'<a href="{settings.SITE_URL.rstrip("/")}/unsubscribe">Unsubscribe from marketing emails</a>.'
+        f'</p>'
+    )
+    return f'{body}{footer}'
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -604,7 +727,11 @@ def announcement_active(request):
     Return the latest active announcement (public).
     Called by the Header component on every page load.
     """
-    ann = Announcement.objects.filter(is_active=True).first()
+    ann = Announcement.objects.filter(
+        is_active=True,
+    ).filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
+    ).first()
     if not ann:
         return Response(None, status=status.HTTP_204_NO_CONTENT)
     return Response(AnnouncementSerializer(ann).data)

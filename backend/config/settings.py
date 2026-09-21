@@ -95,6 +95,7 @@ INSTALLED_APPS = [
     'services',
     'payments',
     'messages_app',
+    'leads',
     # 'blog.apps.BlogConfig',  # TODO: Create blog app
     # 'services.apps.ServicesConfig',  # TODO: Create services app
 ]

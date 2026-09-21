@@ -49,6 +49,10 @@ urlpatterns = [
 
     # Broadcast (admin)
     path('broadcast/', views.broadcast, name='broadcast'),
+    path('broadcast/preview/', views.campaign_preview, name='broadcast-preview'),
+    path('broadcast/test/', views.campaign_test_email, name='broadcast-test'),
+    path('broadcast/<int:pk>/<str:action>/', views.campaign_action, name='broadcast-action'),
+    path('newsletter/export', views.newsletter_export, name='newsletter-export'),
 
     # Announcements
     path('announcements/active', views.announcement_active, name='announcement-active'),

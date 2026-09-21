@@ -21,7 +21,7 @@ export default function DashAnnouncement() {
   // Form state
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null); // null = create, object = edit
-  const [form, setForm] = useState({ text: '', link_url: '', link_label: '', is_active: true });
+  const [form, setForm] = useState({ text: '', link_url: '', link_label: '', is_active: true, expires_at: '' });
   const [saving, setSaving] = useState(false);
 
   // Delete confirmation
@@ -48,7 +48,7 @@ export default function DashAnnouncement() {
   // ── Open create form ──
   const handleCreate = () => {
     setEditing(null);
-    setForm({ text: '', link_url: '', link_label: '', is_active: true });
+    setForm({ text: '', link_url: '', link_label: '', is_active: true, expires_at: '' });
     setShowForm(true);
     setSuccess(null);
   };
@@ -61,6 +61,7 @@ export default function DashAnnouncement() {
       link_url: ann.link_url || ann.linkUrl || '',
       link_label: ann.link_label || ann.linkLabel || '',
       is_active: ann.is_active ?? ann.isActive ?? true,
+      expires_at: (ann.expires_at || ann.expiresAt || '').slice(0, 16),
     });
     setShowForm(true);
     setSuccess(null);
@@ -75,17 +76,18 @@ export default function DashAnnouncement() {
     try {
       setSaving(true);
       setError(null);
+      const payload = { ...form, expires_at: form.expires_at || null };
 
       if (editing) {
         await apiFetch(`/api/v1/messages/announcements/${editing.id}/`, {
           method: 'PATCH',
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         setSuccess('Announcement updated');
       } else {
         await apiFetch('/api/v1/messages/announcements/', {
           method: 'POST',
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         setSuccess('Announcement created');
       }
@@ -216,6 +218,17 @@ export default function DashAnnouncement() {
                 onChange={(e) => setForm({ ...form, link_label: e.target.value })}
               />
             </div>
+          </div>
+
+          <div>
+            <Label htmlFor="ann-expires" value="Expiry date and time (optional)" className="mb-1" />
+            <TextInput
+              id="ann-expires"
+              type="datetime-local"
+              value={form.expires_at}
+              onChange={(e) => setForm({ ...form, expires_at: e.target.value })}
+            />
+            <p className="mt-1 text-xs text-gray-400">Leave blank to keep this announcement active indefinitely.</p>
           </div>
 
           <div className="flex items-center gap-3">

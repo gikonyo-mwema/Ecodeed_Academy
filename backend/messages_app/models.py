@@ -96,11 +96,14 @@ class EmailCampaign(models.Model):
     """
 
     class AudienceType(models.TextChoices):
+        INDIVIDUAL = 'individual', 'Specific Recipients'
         ALL_USERS = 'all_users', 'All Users'
         ALL_STUDENTS = 'all_students', 'All Students'
         ALL_MENTORS = 'all_mentors', 'All Mentors'
         NEWSLETTER_SUBSCRIBERS = 'newsletter', 'Newsletter Subscribers'
         COURSE_STUDENTS = 'course_students', 'Students in a Course'
+        LEADS = 'leads', 'Course Interest Leads'
+        COURSE_LEADS = 'course_leads', 'Leads for a Course'
 
     class Status(models.TextChoices):
         DRAFT = 'draft', 'Draft'
@@ -108,10 +111,19 @@ class EmailCampaign(models.Model):
         SENDING = 'sending', 'Sending'
         SENT = 'sent', 'Sent'
         FAILED = 'failed', 'Failed'
+        APPROVAL_REQUIRED = 'approval_required', 'Approval Required'
+        CANCELLED = 'cancelled', 'Cancelled'
 
     subject = models.CharField(max_length=255)
     body = models.TextField(help_text='HTML email body')
     audience_type = models.CharField(max_length=25, choices=AudienceType.choices)
+    recipient_emails = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Email addresses for a specific-recipient campaign.',
+    )
+    lead_status = models.CharField(max_length=20, blank=True, default='')
+    lead_course_id = models.PositiveIntegerField(null=True, blank=True)
     # If audience_type is COURSE_STUDENTS, store the course id
     course = models.ForeignKey(
         'courses.Course',
@@ -127,7 +139,7 @@ class EmailCampaign(models.Model):
         related_name='sent_campaigns',
     )
     status = models.CharField(
-        max_length=10,
+        max_length=20,
         choices=Status.choices,
         default=Status.DRAFT,
     )
@@ -228,6 +240,11 @@ class Announcement(models.Model):
     is_active = models.BooleanField(
         default=True,
         help_text='Only the latest active announcement is displayed',
+    )
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text='Optional time after which this announcement is hidden',
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

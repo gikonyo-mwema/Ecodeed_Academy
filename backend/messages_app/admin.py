@@ -193,7 +193,7 @@ class AnnouncementAdmin(admin.ModelAdmin):
     
     @admin AnnouncementAdmin
     """
-    list_display = ('text', 'is_active', 'link_url', 'created_at', 'updated_at')
+    list_display = ('text', 'is_active', 'expires_at', 'link_url', 'created_at', 'updated_at')
     list_filter = ('is_active',)
     list_editable = ('is_active',)
     search_fields = ('text',)

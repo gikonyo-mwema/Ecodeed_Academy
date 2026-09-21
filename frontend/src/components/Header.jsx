@@ -61,30 +61,46 @@ export default function Header() {
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isNavOpen, setIsNavOpen] = useState(false);
 
-  // Announcement bar — fetched from API, dismissable per-id
+  // Announcement bar — dismissed for seven days per announcement version
   const [announcement, setAnnouncement] = useState(null);
   const [showBanner, setShowBanner] = useState(false);
+  const isHomePage = path === "/";
+
+  const ANNOUNCEMENT_DISMISSAL_TTL = 7 * 24 * 60 * 60 * 1000;
+
+  const getAnnouncementDismissalKey = (item) => (
+    `dismissed-ann-${item.id}-${item.updatedAt || item.updated_at || 'current'}`
+  );
 
   useEffect(() => {
+    if (!isHomePage) {
+      setAnnouncement(null);
+      setShowBanner(false);
+      return undefined;
+    }
+
     const fetchAnnouncement = async () => {
       try {
         const data = await apiFetch('/api/v1/messages/announcements/active');
         if (data && data.id) {
           setAnnouncement(data);
-          const dismissed = localStorage.getItem(`dismissed-ann-${data.id}`) === 'true';
-          setShowBanner(!dismissed);
+          const dismissalKey = getAnnouncementDismissalKey(data);
+          const dismissedAt = Number(localStorage.getItem(dismissalKey));
+          const isDismissed = dismissedAt && (Date.now() - dismissedAt < ANNOUNCEMENT_DISMISSAL_TTL);
+
+          setShowBanner(!isDismissed);
         }
       } catch {
         // Silently fail — no banner is fine
       }
     };
     fetchAnnouncement();
-  }, []);
+  }, [isHomePage]);
 
   const dismissBanner = () => {
     setShowBanner(false);
     if (announcement?.id) {
-      localStorage.setItem(`dismissed-ann-${announcement.id}`, 'true');
+      localStorage.setItem(getAnnouncementDismissalKey(announcement), String(Date.now()));
     }
   };
 
@@ -156,20 +172,20 @@ export default function Header() {
     : "https://res.cloudinary.com/dcrubaesi/image/upload/v1737333837/ECODEED_COLORED_LOGO_wj2yy8.png";
 
   // Default user avatar
-  const userAvatar = currentUser?.profile_picture || 
+  const userAvatar = currentUser?.profile_picture || currentUser?.profilePicture ||
     "https://res.cloudinary.com/dcrubaesi/image/upload/v1753008847/EcodeedUser2_ekhqvm.jpg";
 
   return (
     <header className={`sticky top-0 z-50 ${theme === "light" ? "bg-white shadow-md" : "bg-brand-blue"}`}>
-      {/* Dismissable Announcement Bar - Animated with Gradient Text */}
-      {showBanner && announcement && (
-        <div className={`py-0.5 px-4 text-center hidden sm:flex items-center justify-center gap-2 animate-slide-down ${theme === "light" ? "bg-brand-yellow/5" : "bg-brand-green/10"} border-b ${theme === "light" ? "border-brand-yellow/20" : "border-brand-green/20"}`}>
-          <p className="text-xs font-semibold bg-gradient-to-r from-brand-green via-brand-yellow to-brand-green bg-clip-text text-transparent animate-gradient-shift" style={{ backgroundSize: '200% 200%' }}>
+      {/* Homepage announcement */}
+      {isHomePage && showBanner && announcement && (
+        <div className={`px-4 py-2 text-center flex items-center justify-center gap-2 animate-slide-down border-b-2 border-brand-yellow ${theme === "light" ? "bg-brand-blue" : "bg-gray-800"}`}>
+          <p className="max-w-4xl text-xs font-medium leading-5 text-white sm:text-sm">
             {announcement.text}{" "}
             {(announcement.link_url || announcement.linkUrl) && (
               <Link
                 to={announcement.link_url || announcement.linkUrl}
-                className="text-brand-green dark:text-brand-yellow hover:underline font-bold inline-block ml-1"
+                className="ml-1 inline-block font-bold text-brand-yellow underline decoration-brand-yellow/50 underline-offset-2 hover:text-white"
               >
                 {announcement.link_label || announcement.linkLabel || 'Learn more →'}
               </Link>
@@ -177,10 +193,10 @@ export default function Header() {
           </p>
           <button
             onClick={dismissBanner}
-            className="text-brand-green/60 dark:text-brand-yellow/60 hover:text-brand-green dark:hover:text-brand-yellow transition-colors p-0.5 rounded-full hover:bg-brand-green/10 flex-shrink-0"
+            className="flex-shrink-0 rounded-full p-1 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
             aria-label="Dismiss announcement"
           >
-            <HiX className="w-3 h-3" />
+            <HiX className="h-4 w-4" />
           </button>
         </div>
       )}
