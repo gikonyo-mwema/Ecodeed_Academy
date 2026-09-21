@@ -25,7 +25,7 @@
  * @version 2.0.0
  * @author Gikonyo Mwema
  */
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import { apiFetch } from '../utils/api';
@@ -33,10 +33,7 @@ import CallToAction from '../components/CallToAction';
 import {
   FiCheckCircle,
   FiChevronDown,
-  FiArrowRight,
-  FiCalendar,
-  FiClock,
-  FiDollarSign
+  FiArrowRight
 } from 'react-icons/fi';
 
 // Section Navigation Component

@@ -81,7 +81,9 @@ class PostViewSet(viewsets.ModelViewSet):
     lookup_field = "pk"
     filter_backends = [filters.OrderingFilter]
     ordering_fields = ["created_at", "published_at", "views", "title"]
-    ordering = ["-created_at"]
+    # Default sort: published posts sort by published_at (when they went live),
+    # ensuring scheduled posts appear after their scheduled publish date, not their creation date
+    ordering = ["-published_at"]
 
     # ---------- permissions ----------
     def get_permissions(self):
@@ -192,12 +194,22 @@ class PostViewSet(viewsets.ModelViewSet):
 
         # ---------- ordering ----------
         order = params.get("order", "desc")
-        sort_by = params.get("sort", "created_at")
+        
+        # Determine default sort field based on status filter:
+        # - PUBLISHED (default): sort by published_at (when posts went live)
+        # - DRAFT/SCHEDULED/ARCHIVED: sort by created_at (when they were created)
+        # This fixes the bug where scheduled posts appeared below manually published posts
+        # because scheduled posts had older created_at than same-day published posts.
+        default_sort = "published_at"  # Default for published posts
+        if status_filter and status_filter != Post.Status.PUBLISHED:
+            default_sort = "created_at"  # Non-published posts sort by creation time
+        
+        sort_by = params.get("sort", default_sort)
 
         # Whitelist sortable fields
         allowed_sorts = {"created_at", "published_at", "views", "title", "updated_at"}
         if sort_by not in allowed_sorts:
-            sort_by = "created_at"
+            sort_by = default_sort
 
         prefix = "" if order == "asc" else "-"
         qs = qs.order_by(f"{prefix}{sort_by}")

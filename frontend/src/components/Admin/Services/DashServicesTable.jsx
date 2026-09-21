@@ -40,8 +40,7 @@
  * ```
  */
 
-import React, { useState, useEffect } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Table, 
@@ -59,11 +58,8 @@ import {
 
 // Import existing components
 import { useServices } from './hooks/useServices';
-import { sanitizeServicePayload } from '../../../utils/serviceSanitizer';
-import { useServiceForm } from './hooks/useServiceForm';
 
 export default function DashServicesTable() {
-  const { currentUser } = useSelector((state) => state.user);
   const navigate = useNavigate();
   
   // Services hook
@@ -73,78 +69,12 @@ export default function DashServicesTable() {
     alert,
     fetchServices,
     deleteService,
-    createService,
-    updateService,
     showAlert
   } = useServices();
 
   // Local state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [currentService, setCurrentService] = useState(null);
-
-  // Default form data to prevent undefined in form components
-  const defaultFormData = {
-    title: '',
-    shortDescription: '',
-    description: '',
-    category: '',
-    metaTitle: '',
-    metaDescription: '',
-    tags: [],
-    icon: '📋',
-    duration: '',
-    processSteps: [],
-    projectTypes: [],
-    benefits: [],
-    features: [],
-    isFeatured: false,
-    isPublished: false
-  };
-
-  const normalizeServiceForForm = (svc) => ({
-    title: svc?.title || '',
-    category: svc?.category || '',
-    icon: svc?.icon || '📋',
-    duration: svc?.duration || '',
-    shortDescription: svc?.shortDescription || '',
-    description: svc?.description || svc?.fullDescription || '',
-    metaTitle: svc?.metaTitle || svc?.title || '',
-    metaDescription: svc?.metaDescription || svc?.shortDescription || '',
-    isPublished: Boolean(svc?.isPublished),
-    isFeatured: Boolean(svc?.isFeatured),
-    projectTypes: Array.isArray(svc?.projectTypes) ? svc.projectTypes.filter(t => t?.trim()) : [],
-    benefits: Array.isArray(svc?.benefits) && svc.benefits.length ? svc.benefits.filter(b => b?.title?.trim()) : [],
-    features: Array.isArray(svc?.features) && svc.features.length ? svc.features.filter(f => f?.title?.trim()) : [],
-    prerequisites: Array.isArray(svc?.prerequisites) ? svc.prerequisites.filter(p => p?.trim()) : [],
-    processSteps: Array.isArray(svc?.processSteps) && svc.processSteps.length ? svc.processSteps.filter(p => p?.title?.trim() || p?.step?.trim()) : [],
-    tags: Array.isArray(svc?.tags) ? svc.tags.filter(t => t?.trim()) : []
-  });
-
-  const {
-    formData,
-    errors,
-    isValid,
-    updateFormData,
-    resetForm,
-    setFormData,
-    validateForm,
-    handleChange,
-    handleProcessStepChange,
-    addProcessStep,
-    removeProcessStep,
-    handleExampleChange,
-    addExample,
-    removeExample,
-    handleProjectTypeChange,
-    addProjectType,
-    removeProjectType,
-    handleBenefitChange,
-    addBenefit,
-    removeBenefit,
-    handleFeatureChange,
-    addFeature,
-    removeFeature
-  } = useServiceForm(defaultFormData);
 
   // Effects
   useEffect(() => {
@@ -163,8 +93,6 @@ export default function DashServicesTable() {
   };
 
   // Get unique categories from services
-  const categories = ['all', ...new Set(services.map(service => service.category).filter(Boolean))];
-  
   // Use services directly without filtering
   const filteredServices = Array.isArray(services) ? services : [];
 
@@ -179,7 +107,7 @@ export default function DashServicesTable() {
       setShowDeleteModal(false);
       setCurrentService(null);
       showAlert('Service deleted successfully', 'success');
-    } catch (error) {
+    } catch {
       showAlert('Failed to delete service', 'failure');
     }
   };
@@ -244,7 +172,15 @@ export default function DashServicesTable() {
                 >
                   <Table.Cell>
                     <div className="flex items-center space-x-3">
-                      <span className="text-2xl">{service.icon || '📋'}</span>
+                      {service.image ? (
+                        <img
+                          src={service.image}
+                          alt={`${service.title} thumbnail`}
+                          className="w-12 h-12 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <span className="text-2xl">{service.icon || '📋'}</span>
+                      )}
                       <div>
                         <div className="text-base font-semibold text-gray-900 dark:text-white">
                           {service.title}

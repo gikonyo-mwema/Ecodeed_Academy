@@ -16,11 +16,12 @@
  * @component
  */
 import { useCallback, useState, useRef, useEffect } from 'react';
+import PropTypes from 'prop-types';
 import {
   FiBold, FiItalic, FiUnderline, FiCode, FiImage, FiLink,
   FiAlignLeft, FiAlignCenter, FiAlignRight, FiAlignJustify,
   FiList, FiMinus, FiCornerUpLeft, FiCornerUpRight, FiType,
-  FiYoutube, FiGrid, FiInfo, FiChevronDown, FiGlobe,
+  FiYoutube, FiInfo, FiChevronDown, FiGlobe,
 } from 'react-icons/fi';
 import {
   FaStrikethrough, FaListOl, FaQuoteLeft, FaSuperscript, FaSubscript,
@@ -50,6 +51,15 @@ function ToolbarButton({ onClick, isActive, disabled, title, children, className
     </button>
   );
 }
+
+ToolbarButton.propTypes = {
+  onClick: PropTypes.func,
+  isActive: PropTypes.bool,
+  disabled: PropTypes.bool,
+  title: PropTypes.string,
+  children: PropTypes.node,
+  className: PropTypes.string,
+};
 
 function Divider() {
   return <div className="w-px h-6 bg-gray-200 dark:bg-gray-600 mx-1" />;
@@ -94,6 +104,12 @@ function Dropdown({ trigger, children, className = '' }) {
     </div>
   );
 }
+
+Dropdown.propTypes = {
+  trigger: PropTypes.node,
+  children: PropTypes.node,
+  className: PropTypes.string,
+};
 
 // ---------------------------------------------------------------------------
 // Link input popover
@@ -146,6 +162,11 @@ function LinkPopover({ editor, onClose }) {
   );
 }
 
+LinkPopover.propTypes = {
+  editor: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // Image URL input popover
 // ---------------------------------------------------------------------------
@@ -182,6 +203,11 @@ function ImageUrlPopover({ editor, onClose }) {
   );
 }
 
+ImageUrlPopover.propTypes = {
+  editor: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // YouTube URL input popover
 // ---------------------------------------------------------------------------
@@ -217,6 +243,11 @@ function YouTubePopover({ editor, onClose }) {
     </div>
   );
 }
+
+YouTubePopover.propTypes = {
+  editor: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+};
 
 // ---------------------------------------------------------------------------
 // Main toolbar component
@@ -467,3 +498,7 @@ export default function EditorToolbar({ editor }) {
     </div>
   );
 }
+
+EditorToolbar.propTypes = {
+  editor: PropTypes.object,
+};

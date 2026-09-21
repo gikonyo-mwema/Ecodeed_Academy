@@ -117,7 +117,7 @@ const tryRefreshToken = () => {
 
   refreshInFlight = (async () => {
     let refresh = null;
-    try { refresh = localStorage.getItem('refresh_token'); } catch {}
+    try { refresh = localStorage.getItem('refresh_token'); } catch { void 0; }
     if (!refresh || refresh === 'undefined' || refresh === 'null') return null;
 
     try {
@@ -135,7 +135,7 @@ const tryRefreshToken = () => {
         localStorage.setItem('token', data.access);
         // Backend rotates refresh tokens — store the new one
         if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
-      } catch {}
+      } catch { void 0; }
       return data.access;
     } catch {
       return null;
@@ -187,6 +187,11 @@ export const apiFetch = async (endpoint, options = {}) => {
   // Add Authorization header if token is available
   const token = getAuthToken();
   
+  // Stringify body if it's an object (not already a string or FormData)
+  if (defaultOptions.body && typeof defaultOptions.body === 'object' && !(defaultOptions.body instanceof FormData)) {
+    defaultOptions.body = JSON.stringify(defaultOptions.body);
+  }
+  
   // Only set default Content-Type for non-FormData requests
   if (!(options.body instanceof FormData)) {
     defaultOptions.headers = {
@@ -223,7 +228,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                 let errorData = {};
                 try {
                     errorData = await errorClone.json();
-                } catch (e) {
+                } catch {
                     // Not JSON
                 }
 
@@ -256,7 +261,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                             }
                             try {
                                 return await refreshedResponse.json();
-                            } catch (e) {
+                            } catch {
                                 return null;
                             }
                         }
@@ -264,7 +269,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                         let refreshedErrorData = {};
                         try {
                             refreshedErrorData = await refreshedResponse.json();
-                        } catch (e) {}
+                        } catch { void 0; }
                         const refreshedErrorMessage = refreshedErrorData.detail || refreshedErrorData.message ||
                             `Request failed with status ${refreshedResponse.status}`;
                         const refreshedError = new Error(refreshedErrorMessage);
@@ -295,7 +300,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                     if (retryResponse.ok) {
                         try {
                             return await retryResponse.json();
-                        } catch (e) {
+                        } catch {
                             return null;
                         }
                     }
@@ -304,7 +309,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                     let retryErrorData = {};
                     try {
                         retryErrorData = await retryResponse.json();
-                    } catch (e) {}
+                    } catch { void 0; }
 
                     const retryErrorMessage = retryErrorData.detail || retryErrorData.message || 
                         (typeof retryErrorData === 'string' ? retryErrorData : `Request failed with status ${retryResponse.status}`);
@@ -334,7 +339,7 @@ export const apiFetch = async (endpoint, options = {}) => {
                 errorMessage = messages.join(' ');
             }
         }
-      } catch (parseError) {
+      } catch {
         // If we can't parse the error response, use the status text
         if (response.status === 502) {
           errorMessage = 'Backend service is temporarily unavailable. Please try again in a few moments.';

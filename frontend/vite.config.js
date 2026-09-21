@@ -1,7 +1,10 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'VITE_');
+
+  return ({
   plugins: [react()],
   base: '/',
   // Optimize dependency pre-bundling for faster startup
@@ -71,16 +74,17 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'development' && {
       proxy: {
         '/api': {
-          target: process.env.VITE_PROXY_TARGET || process.env.VITE_API_URL || 'http://localhost:8000',
+          target: env.VITE_PROXY_TARGET || env.VITE_API_URL || 'http://localhost:8000',
           changeOrigin: true,
           secure: false
         },
         '/media': {
-          target: process.env.VITE_PROXY_TARGET || process.env.VITE_API_URL || 'http://localhost:8000',
+          target: env.VITE_PROXY_TARGET || env.VITE_API_URL || 'http://localhost:8000',
           changeOrigin: true,
           secure: false
         }
       }
     })
   }
-}));
+  });
+});

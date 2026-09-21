@@ -124,48 +124,55 @@ export default function ServiceCard({ service, className = '' }) {
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
-      whileHover={{ y: -5 }}
-      className={`group relative bg-white dark:bg-gray-800 rounded-2xl shadow-lg hover:shadow-xl overflow-hidden transition-all duration-500 h-full flex flex-col border-0 ${className}`}
+      whileHover={{ y: -3 }}
+      className={`group relative bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-xl overflow-hidden transition-all duration-300 h-full flex flex-col ${className}`}
     >
-      {/* Gradient top border for visual interest */}
-      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-brand-blue to-brand-green"></div>
+      {/* Gradient header line */}
+      <div className="h-1 bg-gradient-to-r from-brand-blue to-brand-green"></div>
       
-      {/* Icon with better styling */}
-      <div className="relative p-8 pb-4">
-        <div className="w-20 h-20 mx-auto flex items-center justify-center rounded-2xl bg-gradient-to-br from-brand-blue/10 to-brand-green/10 text-brand-blue dark:text-brand-green group-hover:from-brand-blue/20 group-hover:to-brand-green/20 transition-all duration-500 shadow-inner">
-          {getIconComponent(service.icon)}
-        </div>
+      {/* Icon area - compact with colored background */}
+      <div className="relative h-32 bg-gradient-to-br from-brand-blue/5 to-brand-green/5 dark:from-brand-blue/20 dark:to-brand-green/20 flex items-center justify-center overflow-hidden">
+        {service.image ? (
+          <img
+            src={service.image}
+            alt={`${service.title} thumbnail`}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <div className="w-16 h-16 flex items-center justify-center rounded-lg bg-brand-blue/10 dark:bg-brand-blue/30 group-hover:from-brand-blue/20 group-hover:to-brand-green/20 transition-all duration-300">
+            {getIconComponent(service.icon)}
+          </div>
+        )}
       </div>
 
-      {/* Content with better spacing */}
-      <div className="p-8 pt-0 flex flex-col flex-grow items-center text-center">
-        <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-4 group-hover:text-brand-green transition-colors duration-300">
+      {/* Content section */}
+      <div className="p-4 flex flex-col flex-1">
+        {/* Title - full visibility */}
+        <h3 className="text-base font-bold text-gray-900 dark:text-white mb-2 line-clamp-2 group-hover:text-brand-blue dark:group-hover:text-brand-green transition-colors duration-300">
           {service.title}
         </h3>
-        <p className="text-gray-600 dark:text-gray-300 mb-6 line-clamp-3 leading-relaxed">
+        
+        {/* Category badge if available */}
+        {service.category && (
+          <div className="mb-2">
+            <span className="inline-block px-2.5 py-1 text-xs font-medium rounded-full bg-brand-blue/10 dark:bg-brand-blue/30 text-brand-blue dark:text-brand-green">
+              {service.category}
+            </span>
+          </div>
+        )}
+        
+        {/* Brief description - max 2 lines */}
+        <p className="text-sm text-gray-600 dark:text-gray-400 mb-3 line-clamp-2 flex-1">
           {service.shortDescription}
         </p>
 
-        {/* Enhanced CTA button */}
+        {/* Learn more button with arrow */}
         <Link
           to={`/services/${service.slug || service._id}`}
-          className="mt-auto inline-flex items-center justify-center px-6 py-3 bg-transparent border-2 border-brand-blue text-brand-blue dark:border-brand-green dark:text-brand-green rounded-full font-semibold hover:bg-brand-blue hover:text-white dark:hover:bg-brand-green dark:hover:text-gray-900 transition-all duration-300 group/link transform hover:-translate-y-1"
+          className="inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg bg-brand-blue text-white hover:bg-brand-green focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-yellow hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-300 w-fit"
           aria-label={`Learn more about ${service.title}`}
         >
-          Learn more
-          <svg
-            className="w-5 h-5 ml-2 transition-transform duration-300 group-hover/link:translate-x-1"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M9 5l7 7-7 7"
-            />
-          </svg>
+          Learn more →
         </Link>
       </div>
     </motion.div>

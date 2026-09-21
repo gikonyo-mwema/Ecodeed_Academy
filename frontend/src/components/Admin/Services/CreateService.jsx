@@ -54,6 +54,7 @@ export const CreateService = () => {
     metaDescription: '',
     tags: [],
     icon: '📋',
+    image: '',
     duration: '',
     processSteps: [],
     projectTypes: [],

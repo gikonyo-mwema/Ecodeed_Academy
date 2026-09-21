@@ -42,7 +42,7 @@ import { AiFillGoogleCircle } from 'react-icons/ai';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { auth, isFirebaseAvailable } from '../firebase';
 import { useDispatch } from 'react-redux';
-import { googleSignIn } from '../redux/user/userSlice';
+import { googleSignIn, refreshUser } from '../redux/user/userSlice';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useState, useCallback } from 'react';
@@ -115,7 +115,10 @@ export default function OAuth() {
           googlePhotoUrl: user.photoURL || '',
         }),
       );
-      if (googleSignIn.fulfilled.match(action)) onSuccess();
+      if (googleSignIn.fulfilled.match(action)) {
+        await dispatch(refreshUser());
+        onSuccess();
+      }
       else throw new Error(action.payload || 'Google sign-in failed');
     } catch (err) {
       toast.error(friendlyError(err));

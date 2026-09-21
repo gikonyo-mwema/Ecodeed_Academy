@@ -15,8 +15,10 @@ import {
   Button, 
   Alert
 } from 'flowbite-react';
+import PropTypes from 'prop-types';
 import { HiOutlineTrash, HiOutlinePlus } from 'react-icons/hi';
 import TipTapEditor from '../../../Editor/TipTapEditor';
+import ServiceImageUpload from '../ServiceImageUpload';
 
 const ServiceFormTabs = ({
   formData,
@@ -39,9 +41,7 @@ const ServiceFormTabs = ({
   removeExample,
   errors,
   formError,
-  loading,
-  categories = [],
-  currentUser
+  loading
 }) => {
   
   const handleRichTextChange = (html) => {
@@ -175,6 +175,17 @@ const ServiceFormTabs = ({
             {errors.description && (
               <p className="text-xs text-red-600 dark:text-red-400 mt-1">{errors.description}</p>
             )}
+          </div>
+
+          {/* Service Image */}
+          <div className="md:col-span-2">
+            <ServiceImageUpload 
+              value={formData.image || ''} 
+              onChange={(url) => {
+                setFormData({ ...formData, image: url });
+              }}
+              label="Service Image"
+            />
           </div>
 
           {/* SEO Fields */}
@@ -458,6 +469,30 @@ const ServiceFormTabs = ({
       </section>
     </div>
   );
+};
+
+ServiceFormTabs.propTypes = {
+  formData: PropTypes.object.isRequired,
+  handleChange: PropTypes.func.isRequired,
+  setFormData: PropTypes.func,
+  handleProjectTypeChange: PropTypes.func,
+  addProjectType: PropTypes.func,
+  removeProjectType: PropTypes.func,
+  handleBenefitChange: PropTypes.func,
+  addBenefit: PropTypes.func,
+  removeBenefit: PropTypes.func,
+  handleFeatureChange: PropTypes.func,
+  addFeature: PropTypes.func,
+  removeFeature: PropTypes.func,
+  handleProcessStepChange: PropTypes.func,
+  addProcessStep: PropTypes.func,
+  removeProcessStep: PropTypes.func,
+  handleExampleChange: PropTypes.func,
+  addExample: PropTypes.func,
+  removeExample: PropTypes.func,
+  errors: PropTypes.object,
+  formError: PropTypes.string,
+  loading: PropTypes.bool,
 };
 
 export default ServiceFormTabs;

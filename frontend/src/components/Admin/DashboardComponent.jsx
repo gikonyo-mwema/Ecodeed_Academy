@@ -75,13 +75,13 @@
  * <DashboardComponent />
  */
 
-import React, { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { apiFetch } from "../../utils/api";
 import { Spinner } from "flowbite-react";
 import {
   HiAcademicCap, HiOutlineUserGroup, HiCurrencyDollar,
-  HiDocumentText, HiAnnotation, HiClipboardCheck, HiShoppingBag,
+  HiDocumentText, HiShoppingBag,
   HiRefresh,
 } from "react-icons/hi";
 
@@ -187,28 +187,24 @@ function AdminOverview() {
   }, []);
 
   /**
-   * API ENDPOINTS CONFIGURATION
-   * All endpoints used by admin overview
-   */
-  const endpoints = {
-    users:       "/api/v1/auth/users/getUsers",
-    posts:       "/api/v1/posts/",
-    comments:    "/api/v1/comments/getComments",
-    services:    "/api/v1/services/",
-    courses:     "/api/v1/courses/",
-    payments:    "/api/v1/payments/history/",
-    enrollments: "/api/v1/enrollments/",
-  };
-
-  /**
    * REFRESH ALL DATA
    * Fetches all data in parallel
    */
   const refreshAllData = useCallback(() => {
+    const endpoints = {
+      users:       "/api/v1/auth/users/getUsers",
+      posts:       "/api/v1/posts/",
+      comments:    "/api/v1/comments/getComments",
+      services:    "/api/v1/services/",
+      courses:     "/api/v1/courses/",
+      payments:    "/api/v1/payments/history/",
+      enrollments: "/api/v1/enrollments/",
+    };
+
     Object.entries(endpoints).forEach(([type, endpoint]) => {
       fetchData(type, endpoint);
     });
-  }, [fetchData, endpoints]);
+  }, [fetchData]);
 
   /**
    * FETCH ALL DATA ON MOUNT

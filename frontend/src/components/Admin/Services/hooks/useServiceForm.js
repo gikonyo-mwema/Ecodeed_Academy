@@ -296,37 +296,6 @@ export const useServiceForm = (initialData) => {
     }));
   }, []);
 
-  // Social Links handlers - UPDATED to match benefits pattern
-  const handleSocialLinkChange = useCallback((index, field, value) => {
-    setFormData(prev => {
-      const newSocialLinks = [...prev.socialLinks];
-      if (!newSocialLinks[index]) return prev; // safety check
-      
-      newSocialLinks[index] = {
-        ...newSocialLinks[index],
-        [field]: value
-      };
-      return { ...prev, socialLinks: newSocialLinks };
-    });
-  }, []);
-
-  const addSocialLink = useCallback(() => {
-    setFormData(prev => ({
-      ...prev,
-      socialLinks: [
-        ...prev.socialLinks,
-        { platform: "", url: "" }
-      ]
-    }));
-  }, []);
-
-  const removeSocialLink = useCallback((index) => {
-    setFormData(prev => ({
-      ...prev,
-      socialLinks: prev.socialLinks.filter((_, i) => i !== index)
-    }));
-  }, []);
-
   // Reset form to initial state
   const resetForm = useCallback(() => {
     setFormData(initialData);

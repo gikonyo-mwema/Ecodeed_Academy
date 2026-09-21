@@ -290,7 +290,7 @@ export const twitterComplete = createAsyncThunk(
  */
 export const updateUser = createAsyncThunk(
   'user/update',
-  async ({ userId, formData, onUploadProgress }, { rejectWithValue }) => {
+  async ({ formData }, { rejectWithValue }) => {
     try {
       // Use the correct endpoint for updating the current user's profile
       // It doesn't require the ID in the URL as it uses the authenticated user from the request
@@ -347,11 +347,11 @@ export const deleteUser = createAsyncThunk(
  */
 export const signOut = createAsyncThunk(
   'user/signout',
-  async (_, { rejectWithValue }) => {
+  async () => {
     try {
       // Send the refresh token so the backend can blacklist it
       let refresh = null;
-      try { refresh = localStorage.getItem('refresh_token'); } catch {}
+      try { refresh = localStorage.getItem('refresh_token'); } catch { void 0; }
       await apiFetch('/api/v1/auth/logout/', {
         method: 'POST',
         body: JSON.stringify(refresh ? { refresh } : {}),
@@ -454,7 +454,7 @@ const userSlice = createSlice({
         try {
           if (token) localStorage.setItem('token', token);
           if (refreshToken) localStorage.setItem('refresh_token', refreshToken);
-        } catch {}
+        } catch { void 0; }
       }
     },
   },
@@ -489,32 +489,6 @@ const userSlice = createSlice({
      * Stores token in localStorage for persistence
      * Validates user data before setting state
      */
-    const authFulfilledState = (state, action) => {
-      // Direct access from payload.user based on how backend sends it
-      const userData = action.payload.user || action.payload;
-      const token = action.payload.token || action.payload.access || action.payload.key;
-      const refreshToken = action.payload.refresh || action.payload.refresh_token;
-
-      if (validateUser(userData)) {
-        state.loading = false;
-        state.currentUser = fixProfileUrl(userData);
-        state.token = token;
-        state.error = null;
-        try {
-          if (token) {
-            localStorage.setItem('token', token);
-          }
-          if (refreshToken) {
-            localStorage.setItem('refresh_token', refreshToken);
-          }
-        } catch {}
-      } else {
-        state.loading = false;
-        state.error = 'Invalid user data received from server';
-        console.error('Invalid user data:', userData);
-      }
-    };
-
     /**
      * Clear all user state on logout
      * Removes token from localStorage and resets Redux state

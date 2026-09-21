@@ -23,14 +23,13 @@
  * @author Gikonyo Mwema
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useSelector } from 'react-redux';
-import { Alert, Spinner, Modal, Button as FlowbiteButton } from 'flowbite-react';
-import { HiSave, HiExclamation, HiCheckCircle, HiArrowLeft } from 'react-icons/hi';
+import { useState, useEffect, useRef } from 'react';
+import { Alert, Spinner } from 'flowbite-react';
+import { HiExclamation, HiCheckCircle } from 'react-icons/hi';
 import { apiFetch } from '../../utils/api';
+import FeaturedImageUpload from './Courses/FeaturedImageUpload';
 
 const DashAboutUs = () => {
-  const { currentUser } = useSelector((state) => state.user);
   const [aboutUsData, setAboutUsData] = useState(null);
   const [formData, setFormData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -227,14 +226,10 @@ const DashAboutUs = () => {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-900 dark:text-white mb-2">
-              Hero Image URL
-            </label>
-            <input
-              type="url"
-              value={formData.hero_image_url || ''}
-              onChange={(e) => handleChange('hero_image_url', e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-brand-green focus:border-transparent"
+            <FeaturedImageUpload 
+              value={formData.hero_image_url || ''} 
+              onChange={(url) => handleChange('hero_image_url', url)}
+              label="Hero Section Image"
             />
           </div>
         </div>
@@ -294,14 +289,10 @@ const DashAboutUs = () => {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-900 dark:text-white mb-2">
-              Founder Image URL
-            </label>
-            <input
-              type="url"
-              value={formData.founder_image_url || ''}
-              onChange={(e) => handleChange('founder_image_url', e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-brand-green focus:border-transparent"
+            <FeaturedImageUpload 
+              value={formData.founder_image_url || ''} 
+              onChange={(url) => handleChange('founder_image_url', url)}
+              label="Founder Profile Image"
             />
           </div>
         </div>
@@ -420,13 +411,13 @@ const DashAboutUs = () => {
                 className="w-full px-3 py-2 mb-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-600 text-gray-900 dark:text-white text-sm"
                 rows="2"
               />
-              <input
-                type="url"
-                placeholder="Image URL"
-                value={member.image || ''}
-                onChange={(e) => handleArrayChange('team_members', index, 'image', e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-600 text-gray-900 dark:text-white text-sm"
-              />
+              <div className="mt-2">
+                <FeaturedImageUpload 
+                  value={member.image || ''} 
+                  onChange={(url) => handleArrayChange('team_members', index, 'image', url)}
+                  label={`Team Member Image`}
+                />
+              </div>
             </div>
           ))}
           <button

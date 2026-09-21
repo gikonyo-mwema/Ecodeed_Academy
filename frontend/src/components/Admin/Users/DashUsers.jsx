@@ -42,8 +42,8 @@
 import { Table, Modal, Button, Badge, Dropdown } from 'flowbite-react';
 import { useSelector } from 'react-redux';
 import { HiOutlineExclamationCircle, HiDotsVertical, HiChevronDown, HiChevronRight } from 'react-icons/hi';
-import { FaCheck, FaTimes, FaUserShield, FaChalkboardTeacher, FaUser, FaUserGraduate } from 'react-icons/fa';
-import React, { useEffect, useState } from 'react';
+import { FaUserShield, FaChalkboardTeacher, FaUser, FaUserGraduate, FaDownload } from 'react-icons/fa';
+import { useEffect, useState } from 'react';
 import { apiFetch } from '../../../utils/api';
 
 /**
@@ -257,18 +257,6 @@ export default function DashUsers() {
   };
 
   /**
-   * Gets role badge color based on user type
-   * @param {object} user - User object
-   * @returns {string} Badge color
-   */
-  const getRoleBadge = (user) => {
-    if (user.isAdmin) return { color: 'failure', text: 'Admin', icon: FaUserShield };
-    if (user.isInstructor) return { color: 'warning', text: 'Instructor', icon: FaChalkboardTeacher };
-    if (user.hasEnrollments) return { color: 'success', text: 'Student', icon: FaUserGraduate };
-    return { color: 'gray', text: 'User', icon: FaUser };
-  };
-
-  /**
    * Formats date strings for display
    * Converts ISO date strings to readable format
    * 
@@ -282,6 +270,34 @@ export default function DashUsers() {
       month: 'short',
       day: 'numeric'
     });
+  };
+
+  const exportUsersToCsv = (sectionUsers, title) => {
+    const escapeCsvValue = (value) => {
+      const normalizedValue = value == null ? '' : String(value);
+      return `"${normalizedValue.replace(/"/g, '""')}"`;
+    };
+
+    const rows = [
+      ['Date Joined', 'Name', 'Username', 'Email', 'Role'],
+      ...sectionUsers.map(user => [
+        formatDate(user.createdAt),
+        `${user.firstName || user.first_name || ''} ${user.lastName || user.last_name || ''}`.trim(),
+        user.username,
+        user.email,
+        title.slice(0, -1),
+      ]),
+    ];
+    const csv = rows.map(row => row.map(escapeCsvValue).join(',')).join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `${title.toLowerCase()}-export.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(downloadUrl);
   };
 
   if (!currentUser) {
@@ -394,9 +410,24 @@ export default function DashUsers() {
               <Icon className={`${iconColor} flex-shrink-0`} />
               <span className="font-semibold text-gray-900 dark:text-white">{title}</span>
             </div>
-            <span className="text-sm text-gray-500 dark:text-gray-400 flex-shrink-0 ml-3">
-              {sectionUsers.length} {sectionUsers.length === 1 ? 'user' : 'users'}
-            </span>
+            <div className="flex items-center gap-3 flex-shrink-0 ml-3">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  exportUsersToCsv(sectionUsers, title);
+                }}
+                className="inline-flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+                aria-label={`Export ${title} as CSV`}
+                title={`Export ${title} as CSV`}
+              >
+                <FaDownload className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                {sectionUsers.length} {sectionUsers.length === 1 ? 'user' : 'users'}
+              </span>
+            </div>
           </button>
           {openSections[key] && (sectionUsers.length > 0 ? (
             <div className="overflow-x-auto">

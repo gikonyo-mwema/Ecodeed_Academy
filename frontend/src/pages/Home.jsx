@@ -32,9 +32,9 @@ import React from 'react';
 import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import PostCard from '../components/PostCard';
-import RightSidebar from '../components/RightSidebar';
 import Pagination from '../components/Pagination';
 import { apiFetch } from '../utils/api';
+import { HiClock } from 'react-icons/hi';
 
 /**
  * Home Component
@@ -45,6 +45,7 @@ import { apiFetch } from '../utils/api';
 export default function Home() {
   // Posts and pagination state
   const [posts, setPosts] = useState([]);
+  const [trendingPosts, setTrendingPosts] = useState([]);
   const location = useLocation();
   const [showWelcome, setShowWelcome] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -88,7 +89,8 @@ export default function Home() {
         const query = new URLSearchParams({
           page: currentPage,
           limit: pagination.postsPerPage,
-          order: 'desc' // Latest posts first
+          sort: 'published_at',  // Sort by when posts actually went live (published_at), not when created
+          order: 'desc' // Latest published posts first
         }).toString();
 
         // Fetch posts from API
@@ -132,6 +134,23 @@ export default function Home() {
 
     fetchPosts();
   }, [currentPage, pagination.postsPerPage]);
+
+  /**
+   * Effect to fetch trending posts
+   * Fetches trending posts on mount
+   */
+  useEffect(() => {
+    const fetchTrendingPosts = async () => {
+      try {
+        const data = await apiFetch('/api/v1/posts/trending/');
+        setTrendingPosts(data.posts || []);
+      } catch (error) {
+        console.error('Error fetching trending posts:', error);
+      }
+    };
+
+    fetchTrendingPosts();
+  }, []);
 
   /**
    * Effect to fetch categories
@@ -242,6 +261,7 @@ export default function Home() {
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
       <div className="flex flex-col lg:flex-row gap-8">
+        {/* Main Content - 75% on desktop */}
         <main className="lg:w-3/4">
           {showWelcome && (
             <div className="mb-6 p-4 bg-green-100 dark:bg-green-900 rounded-lg">
@@ -269,13 +289,13 @@ export default function Home() {
 
           {categories.length > 0 && (
             <div className="mt-12">
-              <h2 className="text-2xl font-bold mb-4 text-gray-900 dark:text-white">Browse Categories</h2>
-              <div className="flex flex-wrap gap-2">
+              <h2 className="text-2xl font-bold mb-6 text-gray-900 dark:text-white">Browse Categories</h2>
+              <div className="flex flex-wrap gap-3">
                 {categories.map(category => (
                   <Link 
                     key={category.slug} 
-                    to={`/search?category=${encodeURIComponent(category.name)}`}
-                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 rounded-full text-sm font-medium transition-colors text-gray-800 dark:text-gray-200"
+                    to={`/search?category=${encodeURIComponent(category.slug || category.name)}`}
+                    className="px-4 py-2 bg-green-100 dark:bg-green-900/30 hover:bg-green-200 dark:hover:bg-green-900/50 text-green-800 dark:text-green-200 rounded-full text-sm font-medium transition-colors border border-green-300 dark:border-green-700"
                   >
                     {category.name}
                   </Link>
@@ -283,12 +303,62 @@ export default function Home() {
               </div>
             </div>
           )}
+
+          {/* Trending Posts Section */}
+          {trendingPosts.length > 0 && (
+            <div className="mt-12">
+              <h2 className="text-2xl font-bold mb-6 text-gray-900 dark:text-white">🔥 Trending Posts</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {trendingPosts.slice(0, 6).map((post) => (
+                  <Link
+                    key={post.id || post._id}
+                    to={`/post/${post.slug}`}
+                    className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-4 hover:shadow-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all duration-200"
+                  >
+                    <h4 className="font-semibold text-gray-900 dark:text-white text-sm line-clamp-3 mb-2">
+                      {post.title}
+                    </h4>
+                    <div className="flex items-center text-xs text-gray-500 dark:text-gray-400">
+                      <HiClock className="w-3 h-3 mr-1" />
+                      <span>{new Date(post.createdAt || post.created_at || post.published_at).toLocaleDateString()}</span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
         </main>
 
+        {/* Sidebar - 25% on desktop */}
         <aside className="lg:w-1/4">
-          <RightSidebar 
-            className="bg-white dark:bg-gray-800 shadow-md dark:shadow-gray-900 rounded-lg p-4 sticky top-4"
-          />
+          {/* CTA Section for Courses & Services */}
+          <div className="space-y-6 sticky top-4">
+            {/* Courses CTA */}
+            <div className="bg-gradient-to-br from-green-50 to-yellow-50 dark:from-green-900/30 dark:to-yellow-900/30 rounded-lg shadow-md p-6 border border-green-200 dark:border-green-800/50">
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-3">
+                Expand Your Knowledge
+              </h3>
+              <p className="text-gray-700 dark:text-gray-300 text-sm mb-4">
+                Join our academy and master sustainable practices that create real environmental impact.
+              </p>
+              <Link to="/courses" className="block w-full px-4 py-2.5 bg-gradient-to-r from-green-600 to-yellow-500 hover:from-green-700 hover:to-yellow-600 text-white font-semibold rounded-lg transition-all shadow-md hover:shadow-lg text-sm text-center">
+                Explore Courses
+              </Link>
+            </div>
+
+            {/* Services CTA */}
+            <div className="bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/30 dark:to-pink-900/30 rounded-lg shadow-md p-6 border border-purple-200 dark:border-purple-800/50">
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-3">
+                Professional Consulting
+              </h3>
+              <p className="text-gray-700 dark:text-gray-300 text-sm mb-4">
+                Get expert guidance on environmental assessment, sustainability strategy, and compliance solutions tailored to your organization.
+              </p>
+              <Link to="/services" className="block w-full px-4 py-2.5 bg-gradient-to-r from-green-600 to-yellow-500 hover:from-green-700 hover:to-yellow-600 text-white font-semibold rounded-lg transition-all shadow-md hover:shadow-lg text-sm text-center">
+                Our Services
+              </Link>
+            </div>
+          </div>
         </aside>
       </div>
     </div>

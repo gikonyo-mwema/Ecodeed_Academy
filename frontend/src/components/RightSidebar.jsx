@@ -116,7 +116,8 @@ export default function RightSidebar() {
         setLoading(true);
 
         // Fetch recent posts (lightweight, only 5)
-        const recentData = await apiFetch('/api/v1/posts/?limit=5&order=desc');
+        // Sort by published_at to show posts in order they went live, not when created
+        const recentData = await apiFetch('/api/v1/posts/?limit=5&sort=published_at&order=desc');
         setRecentPosts(recentData.posts || []);
 
         // Fetch category counts from the dedicated endpoint

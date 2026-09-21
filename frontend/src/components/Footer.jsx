@@ -221,7 +221,7 @@ export default function FooterComponent() {
                                     <Link 
                                         key={course.id || course._id}
                                         to={`/courses/${course.slug || course.id}`}
-                                        className={`text-sm normalize-case ${theme === 'light' 
+                                        className={`text-sm capitalize ${theme === 'light' 
                                             ? 'text-gray-600 hover:text-brand-yellow' 
                                             : 'text-gray-300 hover:text-brand-yellow'} transition-colors duration-200 line-clamp-2`}
                                     >
@@ -263,7 +263,7 @@ export default function FooterComponent() {
                                     <Link 
                                         key={service.id || service._id}
                                         to={`/services/${service.slug || service.id}`}
-                                        className={`text-sm normalize-case ${theme === 'light' 
+                                        className={`text-sm capitalize ${theme === 'light' 
                                             ? 'text-gray-600 hover:text-brand-yellow' 
                                             : 'text-gray-300 hover:text-brand-yellow'} transition-colors duration-200 line-clamp-2`}
                                     >

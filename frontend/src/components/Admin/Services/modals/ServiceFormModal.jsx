@@ -62,6 +62,7 @@
  */
 
 import { Modal, Button, Badge } from 'flowbite-react';
+import PropTypes from 'prop-types';
 import { HiOutlineClock } from 'react-icons/hi';
 import { useEffect, useState } from 'react';
 import ServiceFormTabs from "../ServiceForm/ServiceFormTabs";
@@ -101,25 +102,7 @@ const ServiceFormModal = ({
     validateForm();
   }, [formData]);
 
-  const {
-    handleChange,
-    handleProcessStepChange, 
-    addProcessStep, 
-    removeProcessStep,
-    handleExampleChange,
-    addExample,
-    removeExample,
-    handleProjectTypeChange, 
-    addProjectType, 
-    removeProjectType,
-    handleBenefitChange, 
-    addBenefit, 
-    removeBenefit,
-    handleFeatureChange, 
-    addFeature, 
-    removeFeature,
-    setFormData
-  } = formHandlers || {};
+  const { setFormData } = formHandlers || {};
 
   const handleSaveDraft = (e) => {
     e.preventDefault();
@@ -218,6 +201,21 @@ const ServiceFormModal = ({
       </Modal.Footer>
     </Modal>
   );
+};
+
+ServiceFormModal.propTypes = {
+  show: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  editMode: PropTypes.bool,
+  currentService: PropTypes.object,
+  formData: PropTypes.object.isRequired,
+  onViewHistory: PropTypes.func,
+  onSubmit: PropTypes.func.isRequired,
+  loading: PropTypes.object,
+  categories: PropTypes.array,
+  errors: PropTypes.object,
+  formHandlers: PropTypes.object,
+  currentUser: PropTypes.object,
 };
 
 export default ServiceFormModal;

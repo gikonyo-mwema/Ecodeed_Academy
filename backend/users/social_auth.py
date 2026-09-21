@@ -51,8 +51,8 @@ def _get_or_create_social_user(email, first_name='', last_name='',
     Fetch an existing user by *email* or create a new READER account.
 
     If *provider_field* / *provider_id* are given the social-provider column
-    is populated when it is still empty.  If *photo_url* is provided and the
-    user has no profile picture yet, it is saved automatically.
+    is populated when it is still empty. If *photo_url* is provided, the
+    current Google profile picture is synchronized automatically.
     """
     user, created = User.objects.get_or_create(
         email=email,
@@ -72,7 +72,7 @@ def _get_or_create_social_user(email, first_name='', last_name='',
     if not user.last_name and last_name:
         user.last_name = last_name
         dirty = True
-    if photo_url and not user.profile_picture:
+    if photo_url and user.profile_picture != photo_url:
         user.profile_picture = photo_url
         dirty = True
     if dirty:

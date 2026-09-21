@@ -11,6 +11,7 @@
  * @component
  */
 import { useState } from 'react';
+import PropTypes from 'prop-types';
 import { FiChevronDown, FiChevronUp, FiSearch, FiEye } from 'react-icons/fi';
 
 const MAX_META_TITLE = 60;
@@ -24,6 +25,11 @@ function CharCount({ current, max }) {
     </span>
   );
 }
+
+CharCount.propTypes = {
+  current: PropTypes.number.isRequired,
+  max: PropTypes.number.isRequired,
+};
 
 /**
  * Live Google SERP preview (like Yoast).
@@ -47,6 +53,12 @@ function SerpPreview({ title, description, slug }) {
     </div>
   );
 }
+
+SerpPreview.propTypes = {
+  title: PropTypes.string,
+  description: PropTypes.string,
+  slug: PropTypes.string,
+};
 
 export default function SEOPanel({ formData, onChange }) {
   const [open, setOpen] = useState(false);
@@ -168,3 +180,8 @@ export default function SEOPanel({ formData, onChange }) {
     </div>
   );
 }
+
+SEOPanel.propTypes = {
+  formData: PropTypes.object.isRequired,
+  onChange: PropTypes.func.isRequired,
+};

@@ -119,17 +119,18 @@
  * navigate('/search?q=courses&category=education&sort=desc');
  */
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Button, Select, TextInput, Spinner, Alert, Badge } from 'flowbite-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import PostCard, { PostCardSkeleton } from '../components/PostCard';
-import { FiSearch, FiFilter, FiChevronDown, FiX, FiCalendar } from 'react-icons/fi';
+import { FiSearch, FiFilter, FiChevronDown, FiX } from 'react-icons/fi';
 import { apiFetch } from '../utils/api';
 export default function Search() {
     // --- filter state ---
     const [sidebarData, setSidebarData] = useState({
         searchTerm: '',
-        sort: 'desc',
+        sort: 'published_at',  // Sort by when posts went live
+        order: 'desc',         // Latest first
         category: 'all',
         tag: '',
         dateFrom: '',
@@ -286,7 +287,8 @@ export default function Search() {
         e.preventDefault();
         const urlParams = new URLSearchParams();
         if (sidebarData.searchTerm) urlParams.set('searchTerm', sidebarData.searchTerm);
-        urlParams.set('sort', sidebarData.sort);
+        urlParams.set('sort', sidebarData.sort);        // Sort field
+        urlParams.set('order', sidebarData.order);      // Sort direction
         if (sidebarData.category && sidebarData.category !== 'all') urlParams.set('category', sidebarData.category);
         if (sidebarData.tag) urlParams.set('tag', sidebarData.tag);
         if (sidebarData.dateFrom) urlParams.set('dateFrom', sidebarData.dateFrom);

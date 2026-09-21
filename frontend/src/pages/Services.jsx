@@ -92,30 +92,30 @@ const Services = () => {
   }
 
   return (
-    <section className="py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-      <div className="text-center mb-16">
-        <h2 className="text-sm font-semibold text-brand-green uppercase tracking-wide mb-4">
+    <section className="py-8 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+      <div className="text-center mb-8">
+        <h2 className="text-xs font-semibold text-brand-green uppercase tracking-wide mb-2">
           What We Offer
         </h2>
-        <h1 className="text-4xl sm:text-5xl font-bold text-brand-blue dark:text-white mb-4">
+        <h1 className="text-2xl sm:text-3xl font-bold text-brand-blue dark:text-white mb-2">
           Our Professional Services
         </h1>
-        <div className="w-24 h-1 bg-brand-yellow mx-auto mb-6"></div>
-        <p className="text-lg text-gray-600 dark:text-gray-300 max-w-3xl mx-auto">
+        <div className="w-20 h-1 bg-brand-yellow mx-auto mb-3"></div>
+        <p className="text-sm text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
           Expert solutions tailored to your specific needs with our industry-leading services
         </p>
       </div>
 
       {/* Category filtering */}
       {categories.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-4 mb-12">
+        <div className="flex flex-wrap justify-center gap-2 mb-8">
           {categories.map((category) => (
             <button
               key={category}
               onClick={() => setSelectedCategory(category)}
-              className={`px-6 py-3 rounded-full font-medium transition-all duration-300 transform hover:scale-105 ${
+              className={`px-4 py-2 text-sm rounded-full font-medium transition-all duration-300 ${
                 selectedCategory === category
-                  ? 'bg-brand-blue text-white shadow-lg'
+                  ? 'bg-brand-blue text-white shadow-md'
                   : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
               }`}
             >
@@ -127,7 +127,7 @@ const Services = () => {
       
       {filteredServices.length > 0 ? (
         <motion.div 
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, staggerChildren: 0.1 }}

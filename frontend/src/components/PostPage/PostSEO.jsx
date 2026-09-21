@@ -10,11 +10,11 @@
  * @component
  */
 import { Helmet } from 'react-helmet-async';
+import PropTypes from 'prop-types';
 
 const SITE_NAME = 'Ecodeed';
 const SITE_URL = typeof window !== 'undefined' ? window.location.origin : '';
 const DEFAULT_OG_IMAGE = 'https://res.cloudinary.com/dcrubaesi/image/upload/v1737333837/ECODEED_COLORED_LOGO_wj2yy8.png';
-const DEFAULT_AVATAR = 'https://cdn.pixabay.com/photo/2015/10/05/22/37/blank-profile-picture-973460_960_720.png';
 
 function getAuthorName(post) {
   const u = post?.user;
@@ -96,3 +96,7 @@ export default function PostSEO({ post }) {
     </Helmet>
   );
 }
+
+PostSEO.propTypes = {
+  post: PropTypes.object,
+};

@@ -11,7 +11,8 @@
  * @component
  */
 
-import React, { useState, useCallback } from 'react';
+import PropTypes from 'prop-types';
+import { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { FiClock } from 'react-icons/fi';
 import { getDefaultImageUrl, extractFirstImageFromContent } from '../utils/cloudinary';
@@ -46,6 +47,10 @@ function PostCardSkeleton({ className = '' }) {
     </div>
   );
 }
+
+PostCardSkeleton.propTypes = {
+  className: PropTypes.string,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -216,6 +221,13 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
     </article>
   );
 }
+
+PostCard.propTypes = {
+  post: PropTypes.object,
+  isCompact: PropTypes.bool,
+  isLoading: PropTypes.bool,
+  className: PropTypes.string,
+};
 
 // Export skeleton for use in parent loading states
 PostCard.Skeleton = PostCardSkeleton;
