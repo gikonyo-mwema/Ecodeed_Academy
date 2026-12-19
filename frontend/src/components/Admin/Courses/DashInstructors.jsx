@@ -39,8 +39,9 @@ export default function DashInstructors() {
         setLoading(true);
         // Fetch a large page of users + all courses in parallel
         const [usersRes, coursesRes] = await Promise.all([
-          apiFetch('/api/v1/auth/users/getUsers?startIndex=0&limit=1000'),
-          apiFetch('/api/v1/courses/'),
+          apiFetch('/api/v1/auth/users/getUsers?role=instructors&limit=100'),
+          // Unpaginated: /courses/ only returned the first 10 courses
+          apiFetch('/api/v1/courses/my-taught-courses/'),
         ]);
 
         const allUsers = usersRes.users || [];

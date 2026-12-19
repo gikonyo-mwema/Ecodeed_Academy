@@ -15,8 +15,8 @@
  * 1. User clicks Google button
  * 2. Firebase popup opens with Google consent screen
  * 3. User approves → Firebase returns ID token
- * 4. Frontend sends token to backend POST /api/v1/auth/google/
- * 5. Backend validates & returns user + JWT token
+ * 4. Frontend sends { id_token } to backend POST /api/v1/auth/google/
+ * 5. Backend verifies the token signature/audience & returns user + JWT tokens
  * 6. Redux stores user data in localStorage
  * 7. User redirected to dashboard
  * 
@@ -43,7 +43,8 @@ import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { auth, isFirebaseAvailable } from '../firebase';
 import { useDispatch } from 'react-redux';
 import { googleSignIn, refreshUser } from '../redux/user/userSlice';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { getPostAuthRedirect } from '../utils/redirect';
 import { toast } from 'react-toastify';
 import { useState, useCallback } from 'react';
 
@@ -83,12 +84,13 @@ const friendlyError = (error) => {
 export default function OAuth() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const [loading, setLoading] = useState(false);
 
   const onSuccess = useCallback(() => {
     toast.success('Welcome! Signed in with Google!');
-    navigate('/', { replace: true });
-  }, [navigate]);
+    navigate(getPostAuthRedirect(location), { replace: true });
+  }, [navigate, location]);
 
   /* ────────── Google ────────── */
   const handleGoogle = async () => {
@@ -108,13 +110,9 @@ export default function OAuth() {
       const user = result.user;
       if (!user?.email) throw new Error('Google account is missing an email.');
 
-      const action = await dispatch(
-        googleSignIn({
-          email: user.email,
-          name: user.displayName || user.email.split('@')[0],
-          googlePhotoUrl: user.photoURL || '',
-        }),
-      );
+      // The backend verifies this signed token; it never trusts a bare email.
+      const idToken = await user.getIdToken();
+      const action = await dispatch(googleSignIn({ id_token: idToken }));
       if (googleSignIn.fulfilled.match(action)) {
         await dispatch(refreshUser());
         onSuccess();

@@ -22,7 +22,6 @@ export const DashCourses = () => {
   const { currentUser } = useSelector((state) => state.user);
 
   const [courses, setCourses] = useState([]);
-  const [showMore, setShowMore] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [courseIdToDelete, setCourseIdToDelete] = useState('');
   const [loading, setLoading] = useState(false);
@@ -42,14 +41,12 @@ export const DashCourses = () => {
   const isAdmin = currentUser?.isAdmin;
   const isInstructor = currentUser?.isInstructor;
 
-  const fetchCourses = async (startIndex = 0) => {
+  // my-taught-courses returns every course the user manages (all for admins),
+  // so there is no pagination to drive from here.
+  const fetchCourses = async () => {
     try {
       setLoading(true);
-      const url = startIndex > 0
-        ? `/api/v1/courses/my-taught-courses?startIndex=${startIndex}`
-        : '/api/v1/courses/my-taught-courses/';
-
-      const data = await apiFetch(url);
+      const data = await apiFetch('/api/v1/courses/my-taught-courses/');
       const courseList = Array.isArray(data) ? data : (data.results || data.courses || []);
 
       const normalizedCourses = courseList.map(c => ({
@@ -69,12 +66,7 @@ export const DashCourses = () => {
         enrollment_count: c.enrollment_count ?? 0,
       }));
 
-      if (startIndex > 0) {
-        setCourses(prev => [...prev, ...normalizedCourses]);
-      } else {
-        setCourses(normalizedCourses);
-      }
-      setShowMore(normalizedCourses.length >= 9);
+      setCourses(normalizedCourses);
     } catch (error) {
       console.error('Error fetching courses:', error.message);
     } finally {
@@ -86,15 +78,15 @@ export const DashCourses = () => {
     if (isAdmin || isInstructor) fetchCourses();
   }, [currentUser]);
 
-  const handleShowMore = () => fetchCourses(courses.length);
-
   const handleDeleteCourse = async () => {
     try {
       await apiFetch(`/api/v1/courses/${courseIdToDelete}/`, { method: 'DELETE' });
       setCourses(prev => prev.filter(course => course.id !== courseIdToDelete));
       setShowModal(false);
     } catch (error) {
-      console.error('Error deleting course:', error.message);
+      // e.g. course has enrolled students — the API asks to archive instead.
+      setShowModal(false);
+      setStatusUpdateError(`Could not delete course: ${error.message}`);
     }
   };
 
@@ -117,7 +109,7 @@ export const DashCourses = () => {
       );
     } catch (error) {
       console.error('Error updating course status:', error.message);
-      setStatusUpdateError(error.message);
+      setStatusUpdateError(`Could not update status: ${error.message}`);
     } finally {
       setUpdatingCourseId(null);
     }
@@ -142,7 +134,7 @@ export const DashCourses = () => {
       {statusUpdateError && (
         <div className="mb-4 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
           <p className="text-sm text-red-600 dark:text-red-400">
-            Error updating status: {statusUpdateError}
+            {statusUpdateError}
           </p>
         </div>
       )}
@@ -298,16 +290,6 @@ export const DashCourses = () => {
             </Table>
           </div>
 
-          {/* Show More Button */}
-          {showMore && (
-            <button
-              onClick={handleShowMore}
-              className="w-full py-4 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
-              disabled={loading}
-            >
-              {loading ? 'Loading...' : 'Load more'}
-            </button>
-          )}
         </>
       ) : (
         /* Empty State */

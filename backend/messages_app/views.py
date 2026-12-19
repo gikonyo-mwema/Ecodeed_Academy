@@ -14,18 +14,23 @@ Endpoints (matching the frontend API contracts):
 
 import logging
 from django.conf import settings
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
-from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
-from .throttles import ContactFormThrottle, NewsletterSubscribeThrottle
+from .throttles import ContactFormThrottle, CourseNotifyThrottle, NewsletterSubscribeThrottle
 
-from .models import NewsletterSubscriber, EmailCampaign, Announcement
+from .models import NewsletterSubscriber, EmailCampaign, Announcement, MarketingOptOut
+from .audience import (
+    campaign_html, clean_course_update_body, email_for_unsubscribe_token, resolve_audience,
+)
 from leads.models import Lead
 from .serializers import (
     NewsletterSubscribeSerializer,
@@ -36,7 +41,6 @@ from .serializers import (
 )
 from .email_utils import (
     send_transactional_email,
-    send_bulk_email,
     add_contact_to_brevo_list,
     remove_contact_from_brevo_list,
 )
@@ -55,11 +59,11 @@ from .tasks import (
     send_contact_admin_notification,
     send_contact_confirmation,
     send_bulk_broadcast,
-    send_course_notification,
     sync_unsubscribe_to_brevo,
 )
 
 CAMPAIGN_APPROVAL_THRESHOLD = 500
+ANNOUNCEMENT_CACHE_KEY = 'announcement:active'
 
 logger = logging.getLogger(__name__)
 
@@ -170,9 +174,14 @@ def newsletter_subscribe(request):
 @permission_classes([AllowAny])
 def newsletter_unsubscribe(request):
     """
-    Unsubscribe via unique token.
+    Unsubscribe from marketing email.
 
-    Frontend calls:  GET /api/messages/newsletter/unsubscribe?token=<uuid>
+    GET /api/v1/messages/newsletter/unsubscribe?token=<token>
+
+    Accepts a newsletter subscriber token (UUID, from newsletter emails) or a
+    signed campaign token (from broadcast footers). Either way the address
+    is added to MarketingOptOut, so no broadcast audience reaches it again,
+    and any active newsletter subscription or lead consent is withdrawn.
     """
     token = request.query_params.get('token')
     if not token:
@@ -182,26 +191,33 @@ def newsletter_unsubscribe(request):
         )
 
     try:
-        subscriber = NewsletterSubscriber.objects.get(token=token)
-    except (NewsletterSubscriber.DoesNotExist, ValueError):
+        email = NewsletterSubscriber.objects.get(token=token).email
+    except (NewsletterSubscriber.DoesNotExist, ValueError, ValidationError):
+        email = email_for_unsubscribe_token(token)
+    if not email:
         return Response(
             {'message': 'Invalid or expired unsubscribe link.'},
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    if subscriber.status == NewsletterSubscriber.Status.UNSUBSCRIBED:
+    email = email.strip().lower()
+    _, created = MarketingOptOut.objects.get_or_create(email=email)
+    Lead.objects.filter(email__iexact=email, marketing_consent=True).update(marketing_consent=False)
+    subscriber = NewsletterSubscriber.objects.filter(
+        email__iexact=email, status=NewsletterSubscriber.Status.ACTIVE,
+    ).first()
+    if subscriber:
+        subscriber.status = NewsletterSubscriber.Status.UNSUBSCRIBED
+        subscriber.unsubscribed_at = timezone.now()
+        subscriber.save(update_fields=['status', 'unsubscribed_at'])
+        # Remove from Brevo list asynchronously (retried on failure)
+        sync_unsubscribe_to_brevo.delay(subscriber.email)
+
+    if not created and not subscriber:
         return Response(
             {'message': 'You have already been unsubscribed.'},
             status=status.HTTP_200_OK,
         )
-
-    subscriber.status = NewsletterSubscriber.Status.UNSUBSCRIBED
-    subscriber.unsubscribed_at = timezone.now()
-    subscriber.save(update_fields=['status', 'unsubscribed_at'])
-
-    # Remove from Brevo list asynchronously (retried on failure)
-    sync_unsubscribe_to_brevo.delay(subscriber.email)
-
     return Response(
         {'message': 'You have been successfully unsubscribed.'},
         status=status.HTTP_200_OK,
@@ -249,6 +265,8 @@ def newsletter_confirm(request):
     subscriber.status = NewsletterSubscriber.Status.ACTIVE
     subscriber.confirmed_at = timezone.now()
     subscriber.save(update_fields=['status', 'confirmed_at'])
+    # Confirming again is an explicit opt-in, so lift any earlier opt-out.
+    MarketingOptOut.objects.filter(email__iexact=subscriber.email).delete()
 
     # Build unsubscribe URL
     site_url = settings.SITE_URL.rstrip('/')
@@ -419,11 +437,10 @@ def broadcast(request):
 
     scheduled_at = serializer.validated_data.get('scheduled_at')
     campaign = serializer.save(sent_by=request.user, status=EmailCampaign.Status.DRAFT)
-    recipients = _resolve_audience(campaign)
+    recipients = resolve_audience(campaign)
 
     if not recipients:
-        campaign.status = EmailCampaign.Status.FAILED
-        campaign.save(update_fields=['status'])
+        campaign.delete()  # nothing was sent; keep it out of the history
         return Response(
             {'message': 'No recipients found for the selected audience.'},
             status=status.HTTP_400_BAD_REQUEST,
@@ -440,101 +457,40 @@ def broadcast(request):
             'status': campaign.status,
         }, status=status.HTTP_202_ACCEPTED)
 
-    initial_status = EmailCampaign.Status.SCHEDULED if scheduled_at else EmailCampaign.Status.SENDING
-    campaign.status = initial_status
-    campaign.save(update_fields=['status'])
+    # Scheduled campaigns stay SCHEDULED; the dispatch_due_campaigns beat
+    # task queues them when due. Immediate ones are queued now.
+    _queue_campaign(campaign)
 
-    # ─────────────────────────────────────────────────────────────────────────────
-    # ASYNC: Queue bulk broadcast task to Celery
-    # ─────────────────────────────────────────────────────────────────────────────
-    # The task will:
-    #   1. Send emails in batches of 50 to Brevo API
-    #   2. Track sent/failed counts per recipient in EmailDeliveryLog
-    #   3. Update campaign status in database when complete
-    #   4. Retry if temporary failures occur
-    # If scheduled_at is set, Celery will delay execution until that time (eta).
-    
-    task_kwargs = dict(
-        campaign_id=campaign.id,
-        recipients=recipients,
-        subject=campaign.subject,
-        html_content=_campaign_body_with_footer(campaign.body),
-    )
-    if scheduled_at:
-        send_bulk_broadcast.apply_async(kwargs=task_kwargs, eta=scheduled_at)
-    else:
-        send_bulk_broadcast.delay(**task_kwargs)
-
-    # ✅ Return success immediately (campaign queued, not yet sent)
-    # Admin can see campaign with status='SENDING'/'SCHEDULED' and check back later
-    if scheduled_at:
+    if campaign.status == EmailCampaign.Status.SCHEDULED:
         msg = f"Broadcast scheduled for {scheduled_at.strftime('%Y-%m-%d %H:%M UTC')} — {len(recipients)} recipients."
-        resp_status = 'SCHEDULED'
     else:
         msg = f"Broadcast queued for {len(recipients)} recipients. Check campaign status in dashboard."
-        resp_status = 'SENDING'
 
     return Response(
         {
             'message': msg,
             'campaign_id': campaign.id,
             'recipients_count': len(recipients),
-            'status': resp_status,
+            'status': campaign.status.upper(),
         },
         status=status.HTTP_201_CREATED,
     )
 
 
-def _resolve_audience(campaign):
-    """
-    Resolve the recipient list based on the campaign's audience_type.
-    Returns a list of dicts: [{'email': '...', 'name': '...'}]
-    """
+def _other_admin_exists(user):
     from django.contrib.auth import get_user_model
-    from courses.models import Enrollment
+    return get_user_model().objects.filter(is_staff=True, is_active=True).exclude(pk=user.pk).exists()
 
-    User = get_user_model()
 
-    audience = campaign.audience_type
-
-    if audience == EmailCampaign.AudienceType.ALL_USERS:
-        users = User.objects.filter(is_active=True)
-    elif audience == EmailCampaign.AudienceType.ALL_STUDENTS:
-        users = User.objects.filter(is_active=True, user_type='STUDENT')
-    elif audience == EmailCampaign.AudienceType.ALL_MENTORS:
-        users = User.objects.filter(is_active=True, user_type='MENTOR')
-    elif audience == EmailCampaign.AudienceType.COURSE_STUDENTS:
-        if not campaign.course_id:
-            return []
-        enrolled_user_ids = (
-            Enrollment.objects
-            .filter(course_id=campaign.course_id, status='active')
-            .values_list('user_id', flat=True)
-        )
-        users = User.objects.filter(id__in=enrolled_user_ids, is_active=True)
-    elif audience == EmailCampaign.AudienceType.NEWSLETTER_SUBSCRIBERS:
-        subscribers = (
-            NewsletterSubscriber.objects
-            .filter(status=NewsletterSubscriber.Status.ACTIVE)
-            .values_list('email', flat=True)
-        )
-        return [{'email': email, 'name': ''} for email in subscribers]
-    elif audience == EmailCampaign.AudienceType.INDIVIDUAL:
-        return [{'email': email, 'name': ''} for email in campaign.recipient_emails]
-    elif audience in (EmailCampaign.AudienceType.LEADS, EmailCampaign.AudienceType.COURSE_LEADS):
-        leads = Lead.objects.filter(marketing_consent=True)
-        if audience == EmailCampaign.AudienceType.COURSE_LEADS:
-            leads = leads.filter(course_id=campaign.lead_course_id)
-        if campaign.lead_status:
-            leads = leads.filter(conversion_status=campaign.lead_status)
-        return [{'email': lead.email, 'name': ''} for lead in leads]
-    else:
-        return []
-
-    return [
-        {'email': u.email, 'name': u.get_full_name()}
-        for u in users
-    ]
+def _queue_campaign(campaign):
+    """Mark a campaign SCHEDULED (future send time) or SENDING and queue it."""
+    if campaign.scheduled_at and campaign.scheduled_at > timezone.now():
+        campaign.status = EmailCampaign.Status.SCHEDULED
+        campaign.save(update_fields=['status'])
+        return
+    campaign.status = EmailCampaign.Status.SENDING
+    campaign.save(update_fields=['status'])
+    send_bulk_broadcast.delay(campaign.id)
 
 
 @api_view(['POST'])
@@ -543,7 +499,7 @@ def campaign_preview(request):
     serializer = EmailCampaignCreateSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     campaign = serializer.save(sent_by=request.user)
-    recipients = _resolve_audience(campaign)
+    recipients = resolve_audience(campaign)
     campaign.delete()
     return Response({
         'count': len(recipients),
@@ -569,7 +525,7 @@ def campaign_test_email(request):
         to_email=email,
         to_name=email.split('@')[0],
         subject=f'[TEST] {subject}',
-        html_content=_campaign_body_with_footer(body),
+        html_content=campaign_html(body, unsubscribe_token='test-preview'),
     )
     return Response({'message': f'Test email queued for {email}.'})
 
@@ -586,15 +542,24 @@ def campaign_action(request, pk, action):
         campaign.save(update_fields=['status'])
         return Response({'message': 'Campaign cancelled.'})
     if action == 'approve' and campaign.status == EmailCampaign.Status.APPROVAL_REQUIRED:
-        recipients = _resolve_audience(campaign)
-        campaign.status = EmailCampaign.Status.SCHEDULED if campaign.scheduled_at else EmailCampaign.Status.SENDING
-        campaign.save(update_fields=['status'])
-        task_kwargs = dict(campaign_id=campaign.id, recipients=recipients, subject=campaign.subject, html_content=_campaign_body_with_footer(campaign.body))
-        if campaign.scheduled_at:
-            send_bulk_broadcast.apply_async(kwargs=task_kwargs, eta=campaign.scheduled_at)
-        else:
-            send_bulk_broadcast.delay(**task_kwargs)
+        # Approval is a second pair of eyes: the creator may only approve
+        # when there is no other active admin to ask.
+        if campaign.sent_by_id == request.user.id and _other_admin_exists(request.user):
+            return Response(
+                {'message': 'Another admin must approve a campaign you created.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        _queue_campaign(campaign)
         return Response({'message': 'Campaign approved and queued.'})
+    if action == 'retry' and campaign.status in (
+        EmailCampaign.Status.FAILED, EmailCampaign.Status.PARTIALLY_SENT,
+    ):
+        # The task skips addresses already marked SENT, so only failed
+        # (and never-attempted) recipients are emailed.
+        campaign.status = EmailCampaign.Status.SENDING
+        campaign.save(update_fields=['status'])
+        send_bulk_broadcast.delay(campaign.id)
+        return Response({'message': 'Retrying failed recipients.'})
     return Response({'message': 'This campaign cannot be changed in its current state.'}, status=400)
 
 
@@ -610,31 +575,24 @@ def newsletter_export(request):
     return response
 
 
-def _campaign_body_with_footer(body):
-    footer = (
-        f'<hr><p style="font-size:12px;color:#666">'
-        f'You are receiving this email from Ecodeed. '
-        f'<a href="{settings.SITE_URL.rstrip("/")}/unsubscribe">Unsubscribe from marketing emails</a>.'
-        f'</p>'
-    )
-    return f'{body}{footer}'
-
-
 # ────────────────────────────────────────────────────────────────────
 # Course Notification (Instructor)
 # ────────────────────────────────────────────────────────────────────
 
-@api_view(['POST'])
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+@throttle_classes([CourseNotifyThrottle])
 def course_notify_students(request, course_id):
     """
-    Instructor sends a notification email to all enrolled students of a course.
+    Instructor messages all enrolled students of a course.
 
-    URL:     POST /api/courses/<course_id>/notify/
-    Payload: { "subject": "...", "body": "<html>...</html>" }
+    URL:     /api/v1/courses/<course_id>/notify/
+    GET  — the 20 most recent updates sent for this course.
+    POST — { "subject": "...", "body": "<html>...</html>" } queues a new one.
 
     Only the course instructor or an admin can use this endpoint.
     """
-    from courses.models import Course, Enrollment
+    from courses.models import Course
 
     try:
         course = Course.objects.get(id=course_id)
@@ -646,11 +604,21 @@ def course_notify_students(request, course_id):
 
     # Permission: only course instructor or admin/staff
     user = request.user
-    if not (user.is_staff or user.is_superuser or course.instructor_id == user.id):
+    is_instructor = course.instructor_id is not None and course.instructor_id == user.id
+    if not (user.is_staff or user.is_superuser or is_instructor):
         return Response(
             {'message': 'You do not have permission to send notifications for this course.'},
             status=status.HTTP_403_FORBIDDEN,
         )
+
+    if request.method == 'GET':
+        updates = (
+            EmailCampaign.objects
+            .filter(course=course, is_course_update=True)
+            .order_by('-created_at')
+            .values('id', 'subject', 'status', 'recipient_count', 'created_at', 'sent_at')[:20]
+        )
+        return Response(list(updates))
 
     subject = request.data.get('subject', '').strip()
     body = request.data.get('body', '').strip()
@@ -661,58 +629,39 @@ def course_notify_students(request, course_id):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Get enrolled students
-    enrolled_user_ids = (
-        Enrollment.objects
-        .filter(course_id=course_id, status='active')
-        .values_list('user_id', flat=True)
-    )
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    students = User.objects.filter(id__in=enrolled_user_ids, is_active=True)
-
-    if not students.exists():
+    body = clean_course_update_body(body)
+    if not body:
         return Response(
-            {'message': 'No active students enrolled in this course.'},
+            {'message': 'The message has no text left after removing unsupported HTML.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    recipients = [
-        {'email': s.email, 'name': s.get_full_name()}
-        for s in students
-    ]
-
-    # Record as a campaign
-    campaign = EmailCampaign.objects.create(
+    # Sent through the campaign pipeline (Celery, per-student delivery logs,
+    # safe retries). The audience is resolved again when the task runs.
+    campaign = EmailCampaign(
         subject=subject,
         body=body,
         audience_type=EmailCampaign.AudienceType.COURSE_STUDENTS,
         course=course,
+        is_course_update=True,
         sent_by=user,
-        status=EmailCampaign.Status.SENDING,
     )
-
-    result = send_bulk_email(
-        recipients=recipients,
-        subject=subject,
-        html_content=body,
-    )
-
-    campaign.recipient_count = result['sent']
-    campaign.status = (
-        EmailCampaign.Status.SENT if result['failed'] == 0
-        else EmailCampaign.Status.FAILED
-    )
-    campaign.sent_at = timezone.now()
-    campaign.save(update_fields=['recipient_count', 'status', 'sent_at'])
+    recipient_count = len(resolve_audience(campaign))
+    if not recipient_count:
+        return Response(
+            {'message': 'No active students enrolled in this course.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    campaign.save()
+    _queue_campaign(campaign)
 
     return Response(
         {
-            'message': f"Notification sent to {result['sent']} students.",
-            'sent': result['sent'],
-            'failed': result['failed'],
+            'message': f"Notification queued for {recipient_count} students.",
+            'queued': recipient_count,
+            'campaign_id': campaign.id,
         },
-        status=status.HTTP_201_CREATED,
+        status=status.HTTP_202_ACCEPTED,
     )
 
 
@@ -725,16 +674,26 @@ def course_notify_students(request, course_id):
 def announcement_active(request):
     """
     Return the latest active announcement (public).
-    Called by the Header component on every page load.
+    Called by the Header component on every page load, so the answer is
+    cached for up to a minute (never past the banner's own expiry); any
+    admin change clears the cache.
     """
-    ann = Announcement.objects.filter(
-        is_active=True,
-    ).filter(
-        Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
-    ).first()
-    if not ann:
+    cached = cache.get(ANNOUNCEMENT_CACHE_KEY)
+    if cached is None:
+        now = timezone.now()
+        ann = Announcement.objects.filter(
+            is_active=True,
+        ).filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now)
+        ).first()
+        cached = AnnouncementSerializer(ann).data if ann else {}
+        timeout = 60
+        if ann and ann.expires_at:
+            timeout = max(1, min(timeout, int((ann.expires_at - now).total_seconds())))
+        cache.set(ANNOUNCEMENT_CACHE_KEY, cached, timeout)
+    if not cached:
         return Response(None, status=status.HTTP_204_NO_CONTENT)
-    return Response(AnnouncementSerializer(ann).data)
+    return Response(cached)
 
 
 @api_view(['GET', 'POST'])
@@ -751,6 +710,7 @@ def announcement_list_create(request):
     serializer = AnnouncementSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     serializer.save()
+    cache.delete(ANNOUNCEMENT_CACHE_KEY)
     return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
@@ -768,9 +728,11 @@ def announcement_detail(request, pk):
 
     if request.method == 'DELETE':
         ann.delete()
+        cache.delete(ANNOUNCEMENT_CACHE_KEY)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     serializer = AnnouncementSerializer(ann, data=request.data, partial=True)
     serializer.is_valid(raise_exception=True)
     serializer.save()
+    cache.delete(ANNOUNCEMENT_CACHE_KEY)
     return Response(serializer.data)

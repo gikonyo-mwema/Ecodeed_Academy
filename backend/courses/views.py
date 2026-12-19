@@ -77,16 +77,25 @@ Response format:
 ═══════════════════════════════════════════════════════════════════════════════
 """
 
+from decimal import Decimal
+
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
-from .models import Course, Enrollment, Lesson, LiveSession, Resource, Assignment
+from .access import (
+    ACCESS_STATUSES, compute_week_unlocks, grant_enrollment, unlocked_module_ids,
+)
+from .models import (
+    Course, Enrollment, Lesson, LessonCompletion, LiveSession, Module, Resource, Assignment,
+)
 from .serializers import (
-    CourseSerializer, EnrollmentSerializer, CourseContentSerializer,
+    CourseSerializer, CourseListSerializer, EnrollmentSerializer, CourseContentSerializer,
     LessonDetailSerializer, LiveSessionDetailSerializer,
     ResourceDetailSerializer, AssignmentDetailSerializer,
 )
@@ -95,13 +104,70 @@ from users.serializers import UserSerializer as _UserSerializer
 from rest_framework import serializers as _serializers
 
 
+def _count_subquery(queryset, group_field):
+    """Correlated COUNT(*) that avoids the row explosion of chained JOIN + Count()."""
+    return Coalesce(
+        Subquery(
+            queryset.order_by().values(group_field)
+            .annotate(c=Count('pk')).values('c')[:1],
+            output_field=IntegerField(),
+        ),
+        0,
+    )
+
+
+def annotate_course_counts(qs):
+    """Enrollment / module / lesson counts for course cards in one query."""
+    return qs.annotate(
+        _enrollment_count=_count_subquery(
+            Enrollment.objects.filter(course=OuterRef('pk')), 'course'),
+        _module_count=_count_subquery(
+            Module.objects.filter(course=OuterRef('pk')), 'course'),
+        _lesson_count=_count_subquery(
+            Lesson.objects.filter(module__course=OuterRef('pk')), 'module__course'),
+    )
+
+
+def _redact_locked_modules(data, unlocked_ids):
+    """Strip paid material from weeks the student has not unlocked yet."""
+    for module in data.get('modules', []):
+        unlocked = module['id'] in unlocked_ids
+        module['is_unlocked'] = unlocked
+        if unlocked:
+            continue
+        for lesson in module.get('lessons', []):
+            lesson['content'] = ''
+            lesson['video_url'] = None
+        for ls in module.get('live_sessions', []):
+            ls['zoom_link'] = None
+            ls['recording_url'] = None
+        for r in module.get('resources', []):
+            r['file_url'] = None
+        for a in module.get('assignments', []):
+            a['description'] = ''
+            a['resource_url'] = None
+    for section in data.get('curriculum', []):
+        if section['id'] in unlocked_ids:
+            continue
+        for item in section.get('items', []):
+            item['content'] = ''
+            item['video_url'] = ''
+        for ls in section.get('live_sessions', []):
+            ls['zoom_link'] = ''
+            ls['recording_url'] = ''
+        for r in section.get('resources', []):
+            r['file_url'] = ''
+    return data
+
+
 class _EnrollmentRosterSerializer(_serializers.ModelSerializer):
     """Minimal enrollment + user snapshot for the per-course student roster."""
     user = _UserSerializer(read_only=True)
     progress_percentage = _serializers.SerializerMethodField()
 
     def get_progress_percentage(self, obj):
-        return obj.progress.get('completion_percentage', 0) if obj.progress else 0
+        total = getattr(obj, 'total_lessons', 0)
+        return round(obj.completed_count / total * 100, 1) if total else 0
 
     class Meta:
         model = Enrollment
@@ -123,7 +189,8 @@ class CourseViewSet(viewsets.ModelViewSet):
       - Admin: Can edit/delete any course
     
     Serializers:
-      - Read: CourseSerializer (minimal course info)
+      - List/catalogue: CourseListSerializer (card data + counts, no curriculum)
+      - Detail: CourseSerializer (paid links only for owner/staff)
       - Write: CourseContentSerializer (includes curriculum, sessions, resources)
     
     Methods:
@@ -131,66 +198,75 @@ class CourseViewSet(viewsets.ModelViewSet):
       create(): Create new course (instructor/admin only)
       retrieve(): Get course details with modules
       content(): Get full curriculum content (enrolled users only)
-      enroll(): Enroll current user in course
-      stats(): Get course engagement metrics (admin only)
+      weeks(): Weekly content with lock status (enrolled users only)
+      stats(): Enrollment / revenue metrics (admin: all, instructor: own)
     
     @viewset CourseViewSet
-    @version 1.0.0
+    @version 1.1.0
     """
     
     serializer_class = CourseSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
+    CATALOGUE_ACTIONS = ('list', 'by_category')
+
     def get_serializer_class(self):
         """Use CourseContentSerializer for create/update to handle curriculum.
         Use CourseSerializer for partial_update (PATCH) to allow simple field updates
-        like status changes without requiring full curriculum data."""
+        like status changes without requiring full curriculum data.
+        Catalogue listings use the lightweight CourseListSerializer."""
         if self.action in ('create', 'update'):
             return CourseContentSerializer
+        if self.action in self.CATALOGUE_ACTIONS:
+            return CourseListSerializer
         return CourseSerializer
 
     def get_queryset(self):
-        """Optimised queryset with prefetch_related to prevent N+1 queries.
-        
-        Module → lessons, assignments, live_sessions, resources are all
-        reverse FK relations, so we use prefetch_related (not select_related).
-        instructor is a FK on Course, so select_related is appropriate.
-        _enrollment_count is annotated for the serializer.
-
-        For public list views, only LIVE courses are shown.
-        Admins see everything; instructors also see their own drafts and archived courses.
         """
+        Catalogue actions (list, by-category) return card data only, so they
+        skip the curriculum prefetch.  Public visitors and students see LIVE
+        courses; instructors also see their own and upcoming cohorts; staff
+        see everything.
+
+        Detail actions hide DRAFT courses from everyone except staff, the
+        instructor, and students already enrolled (so un-publishing a course
+        never locks out people who paid for it).
+        """
+        user = self.request.user
+
+        if self.action in self.CATALOGUE_ACTIONS:
+            qs = annotate_course_counts(Course.objects.select_related('instructor'))
+            category = self.request.query_params.get('category')
+            if category:
+                qs = qs.filter(category=category)
+            if user.is_authenticated and user.is_staff:
+                return qs
+            if user.is_authenticated and user.is_mentor:
+                return qs.filter(
+                    Q(status='LIVE') | Q(instructor=user) | Q(status='UPCOMING_COHORT')
+                )
+            return qs.filter(status='LIVE')
+
         qs = Course.objects.select_related('instructor').prefetch_related(
             'modules__lessons',
             'modules__assignments',
             'modules__live_sessions',
             'modules__resources',
         ).annotate(
-            _enrollment_count=Count('enrollments'),
+            _enrollment_count=_count_subquery(
+                Enrollment.objects.filter(course=OuterRef('pk')), 'course'),
         )
 
-        # For list actions, filter courses based on user role and course status
-        if self.action == 'list':
-            user = self.request.user
-            if user.is_authenticated and user.is_staff:
-                # Admins see all courses including drafts and archived
-                return qs
-            elif user.is_authenticated and user.is_mentor:
-                # Instructors see:
-                # 1. All LIVE courses (open enrollment)
-                # 2. Their own courses (regardless of status)
-                # 3. UPCOMING_COHORT courses
-                from django.db.models import Q
-                return qs.filter(
-                    Q(status='LIVE') |
-                    Q(instructor=user) |
-                    Q(status='UPCOMING_COHORT')
-                )
-            else:
-                # Public visitors and regular students see only LIVE courses
-                return qs.filter(status='LIVE')
-
-        return qs
+        if user.is_authenticated and user.is_staff:
+            return qs
+        visible = ~Q(status='DRAFT')
+        if user.is_authenticated:
+            visible |= Q(instructor=user)
+            qs = qs.annotate(_viewer_enrolled=Exists(
+                Enrollment.objects.filter(course=OuterRef('pk'), user=user)
+            ))
+            visible |= Q(_viewer_enrolled=True)
+        return qs.filter(visible)
 
     def get_permissions(self):
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
@@ -200,6 +276,16 @@ class CourseViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         # Assign current user as instructor if they are creating the course
         serializer.save(instructor=self.request.user)
+
+    def perform_destroy(self, instance):
+        # Deleting a course cascades its enrollments and progress, cutting
+        # off students who paid for it.  Archive instead.
+        if instance.enrollments.exists():
+            raise ValidationError({
+                'message': 'This course has enrolled students and cannot be deleted. '
+                           'Set its status to Archived instead.'
+            })
+        instance.delete()
 
     lookup_field = 'id' # Use id for most things (like delete)
 
@@ -225,53 +311,137 @@ class CourseViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated], url_path='my-taught-courses')
     def my_taught_courses(self, request):
+        """
+        Courses the caller manages (all courses for staff).  Unpaginated:
+        dashboards use this list for course pickers and need every course.
+        """
         qs = self.get_queryset()
         if request.user.is_staff:
-             # Admins see all
-             courses = qs.all()
+            courses = qs.all()
+        elif request.user.is_mentor:
+            courses = qs.filter(instructor=request.user)
         else:
-             # Mentors see only their own
-             courses = qs.filter(instructor=request.user)
-        
-        page = self.paginate_queryset(courses)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        
-        serializer = self.get_serializer(courses, many=True)
+            courses = qs.none()
+
+        serializer = self.get_serializer(courses.order_by('-created_at'), many=True)
         return Response(serializer.data)
 
     @action(detail=False, methods=['get'], url_path='by-category')
     def by_category(self, request):
-        courses = self.get_queryset()
+        """Public catalogue (unpaginated).  Optional ?category=<slug> filter."""
+        courses = self.get_queryset().order_by('-is_popular', '-created_at')
         serializer = self.get_serializer(courses, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def stats(self, request):
+        """
+        GET /api/v1/courses/stats/
+
+        Server-side aggregates for the admin and instructor dashboards, so
+        they no longer download every enrollment and payment to add them up
+        in the browser (which also only ever saw the first page).
+
+        Staff: every course.  Instructors: their own courses.
+        Revenue = sum of successful payments linked to the course.
+        """
+        from payments.models import Payment
+
+        user = request.user
+        if user.is_staff:
+            courses = Course.objects.all()
+        elif user.is_mentor:
+            courses = Course.objects.filter(instructor=user)
+        else:
+            raise PermissionDenied('Only instructors and admins can view course statistics.')
+
+        paid = Payment.objects.filter(course=OuterRef('pk'), status='success')
+        courses = courses.annotate(
+            enrollments_total=_count_subquery(
+                Enrollment.objects.filter(course=OuterRef('pk')), 'course'),
+            enrollments_active=_count_subquery(
+                Enrollment.objects.filter(course=OuterRef('pk'), status='active'), 'course'),
+            enrollments_completed=_count_subquery(
+                Enrollment.objects.filter(course=OuterRef('pk'), status='completed'), 'course'),
+            revenue=Coalesce(
+                Subquery(
+                    paid.order_by().values('course').annotate(s=Sum('amount')).values('s')[:1]
+                ),
+                Decimal('0'),
+            ),
+        ).order_by('-created_at')
+
+        rows = [
+            {
+                'id': c.id,
+                'title': c.title,
+                'slug': c.slug,
+                'status': c.status,
+                'price': c.price,
+                'is_free': c.is_free,
+                'enrollments': c.enrollments_total,
+                'active': c.enrollments_active,
+                'completed': c.enrollments_completed,
+                'revenue': c.revenue,
+            }
+            for c in courses
+        ]
+        course_ids = [r['id'] for r in rows]
+        enrollments = Enrollment.objects.filter(course_id__in=course_ids)
+        recent = (
+            enrollments.select_related('user', 'course')
+            .order_by('-enrolled_at')[:5]
+        )
+
+        return Response({
+            'total_courses': len(rows),
+            'live_courses': sum(1 for r in rows if r['status'] == 'LIVE'),
+            'total_enrollments': sum(r['enrollments'] for r in rows),
+            'completed_enrollments': sum(r['completed'] for r in rows),
+            'unique_students': enrollments.values('user').distinct().count(),
+            'total_revenue': sum((r['revenue'] for r in rows), Decimal('0')),
+            'courses': rows,
+            'recent_enrollments': [
+                {
+                    'id': e.id,
+                    'student_email': e.user.email,
+                    'student_name': e.user.get_full_name(),
+                    'course_id': e.course_id,
+                    'course_title': e.course.title,
+                    'enrolled_at': e.enrolled_at,
+                    'status': e.status,
+                }
+                for e in recent
+            ],
+        })
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def content(self, request, **kwargs):
         """
         Secure endpoint to get full course content (videos, resources).
-        Only accessible if enrolled.
+        Only accessible if enrolled.  Weeks the student has not unlocked
+        are returned with their paid material removed, so this endpoint
+        cannot be used to skip the pacing enforced by /weeks/.
         """
         course = self.get_object()
         user = request.user
-        
-        # Check enrollment or admin status
-        if user.is_staff or user.is_superuser:
-            is_enrolled = True
-        else:
-            is_enrolled = Enrollment.objects.filter(user=user, course=course, status='active').exists()
-            
-        if not is_enrolled:
-            return Response(
-                {'message': 'You must be enrolled to access this content.'}, 
-                status=status.HTTP_403_FORBIDDEN
-            )
-            
-        # If enrolled, return full data including protected assets
-# Use the specialized serializer that includes protected content (video_url)
-        serializer = CourseContentSerializer(course)
-        return Response(serializer.data)
+        is_privileged = user.is_staff or user.is_superuser or course.instructor_id == user.id
+
+        enrollment = None
+        if not is_privileged:
+            enrollment = Enrollment.objects.filter(
+                user=user, course=course, status__in=ACCESS_STATUSES
+            ).first()
+            if not enrollment:
+                return Response(
+                    {'message': 'You must be enrolled to access this content.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        data = CourseContentSerializer(course, context={'request': request}).data
+        if enrollment:
+            data = _redact_locked_modules(data, unlocked_module_ids(course, enrollment))
+        return Response(data)
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated], url_path='preview-content')
     def preview_content(self, request, **kwargs):
@@ -293,7 +463,7 @@ class CourseViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        serializer = CourseContentSerializer(course)
+        serializer = CourseContentSerializer(course, context={'request': request})
         return Response(serializer.data)
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.IsAuthenticated])
@@ -304,30 +474,23 @@ class CourseViewSet(viewsets.ModelViewSet):
         Scheduled: Each week unlocks N weeks after the student's enrollment date.
         Week 1 is always unlocked.
         """
-        from datetime import timedelta
-        from django.utils import timezone
-        from .models import Lesson, LessonCompletion
-
         course = self.get_object()
         user = request.user
-        is_staff = user.is_staff or user.is_superuser
+        is_privileged = user.is_staff or user.is_superuser or course.instructor_id == user.id
 
-        # Check enrollment
-        enrollment = None
-        if not is_staff:
+        if is_privileged:
+            enrollment = Enrollment.objects.filter(user=user, course=course).first()
+        else:
             enrollment = Enrollment.objects.filter(
-                user=user, course=course, status='active'
+                user=user, course=course, status__in=ACCESS_STATUSES
             ).first()
             if not enrollment:
                 return Response(
                     {'message': 'You must be enrolled to access this content.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
-        else:
-            enrollment = Enrollment.objects.filter(user=user, course=course).first()
 
-        # Prefetch all nested relations in two queries instead of N+1
-        from django.db.models import Prefetch
+        # Prefetch all nested relations in a handful of queries instead of N+1
         modules = course.modules.prefetch_related(
             Prefetch('lessons', queryset=Lesson.objects.order_by('order')),
             'assignments',
@@ -344,29 +507,12 @@ class CourseViewSet(viewsets.ModelViewSet):
             )
 
         weeks_data = []
-        prev_week_complete = True  # Makes week 1 always unlocked
-
-        for idx, module in enumerate(modules):
-            lessons = module.lessons.all()  # Uses prefetched cache (already ordered)
-            lesson_ids = [l.id for l in lessons]
-            completed_in_week = [lid for lid in lesson_ids if lid in completed_lesson_ids]
-            all_done = len(completed_in_week) == len(lesson_ids) and len(lesson_ids) > 0
-
-            # Determine unlock status
-            if is_staff:
-                is_unlocked = True
-            elif idx == 0:
-                is_unlocked = True
-            elif course.pacing_type == 'self_paced':
-                is_unlocked = prev_week_complete
-            else:  # scheduled
-                enroll_date = enrollment.enrolled_at if enrollment else timezone.now()
-                unlock_date = enroll_date + timedelta(weeks=idx)
-                # Unlock if: calendar date has passed OR previous week is fully completed
-                is_unlocked = timezone.now() >= unlock_date or prev_week_complete
-
+        unlocks = compute_week_unlocks(
+            course, modules, enrollment, completed_lesson_ids, bypass_locks=is_privileged
+        )
+        for idx, (module, is_unlocked, all_done, completed_in_week) in enumerate(unlocks):
             lessons_data = []
-            for lesson in lessons:
+            for lesson in module.lessons.all():
                 lesson_data = {
                     'id': lesson.id,
                     'title': lesson.title,
@@ -382,34 +528,35 @@ class CourseViewSet(viewsets.ModelViewSet):
                 lessons_data.append(lesson_data)
 
             # Gather assignments, resources, live sessions for this week
-            assignments_data = []
-            for a in module.assignments.all():
-                assignments_data.append({
+            assignments_data = [
+                {
                     'id': a.id,
                     'title': a.title,
                     'description': a.description if is_unlocked else '',
                     'due_date': a.due_date.isoformat() if a.due_date else None,
                     'resource_url': a.resource_url if is_unlocked else None,
-                })
-
-            resources_data = []
-            for r in module.resources.all():
-                resources_data.append({
+                }
+                for a in module.assignments.all()
+            ]
+            resources_data = [
+                {
                     'id': r.id,
                     'title': r.title,
                     'file_url': r.file_url if is_unlocked else None,
-                })
-
-            live_sessions_data = []
-            for ls in module.live_sessions.all():
-                live_sessions_data.append({
+                }
+                for r in module.resources.all()
+            ]
+            live_sessions_data = [
+                {
                     'id': ls.id,
                     'title': ls.title,
                     'description': ls.description,
                     'date_time': ls.date_time.isoformat() if ls.date_time else None,
                     'zoom_link': ls.zoom_link if is_unlocked else None,
                     'recording_url': ls.recording_url if is_unlocked else None,
-                })
+                }
+                for ls in module.live_sessions.all()
+            ]
 
             weeks_data.append({
                 'id': module.id,
@@ -420,14 +567,12 @@ class CourseViewSet(viewsets.ModelViewSet):
                 'is_current': False,
                 'all_completed': all_done,
                 'completed_count': len(completed_in_week),
-                'total_count': len(lesson_ids),
+                'total_count': len(lessons_data),
                 'lessons': lessons_data,
                 'assignments': assignments_data,
                 'resources': resources_data,
                 'live_sessions': live_sessions_data,
             })
-
-            prev_week_complete = all_done
 
         # Mark the current week (first unlocked + not fully completed)
         for w in weeks_data:
@@ -473,6 +618,12 @@ class CourseViewSet(viewsets.ModelViewSet):
             Enrollment.objects
             .filter(course=course)
             .select_related('user')
+            .annotate(
+                total_lessons=_count_subquery(
+                    Lesson.objects.filter(module__course=OuterRef('course')), 'module__course'),
+                completed_count=_count_subquery(
+                    LessonCompletion.objects.filter(enrollment=OuterRef('pk')), 'enrollment'),
+            )
             .order_by('-enrolled_at')
         )
 
@@ -511,23 +662,31 @@ class CourseViewSet(viewsets.ModelViewSet):
           }
 
         Creates a Payment record (status='success') and an Enrollment atomically.
+        A previously revoked (dropped) enrollment is reactivated.
         The student's role is promoted to STUDENT if they were a READER.
         """
+        from decimal import InvalidOperation
         from django.contrib.auth import get_user_model
         from django.utils import timezone
         from payments.models import Payment
-        from users.models import CustomUser
 
         User = get_user_model()
         course = self.get_object()
 
         user_id = request.data.get('user_id')
         payment_method = request.data.get('payment_method', 'manual')
-        amount = request.data.get('amount', 0)
         notes = request.data.get('notes', '')
 
         if not user_id:
             return Response({'message': 'user_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            amount = Decimal(str(request.data.get('amount', 0) or 0))
+        except (InvalidOperation, ValueError):
+            amount = Decimal('-1')
+        if amount < 0:
+            return Response({'message': 'amount must be a non-negative number.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         valid_methods = [m[0] for m in Payment.PAYMENT_METHOD]
         if payment_method not in valid_methods:
@@ -538,7 +697,9 @@ class CourseViewSet(viewsets.ModelViewSet):
 
         student = get_object_or_404(User, pk=user_id)
 
-        if Enrollment.objects.filter(user=student, course=course).exists():
+        if Enrollment.objects.filter(
+            user=student, course=course, status__in=ACCESS_STATUSES
+        ).exists():
             return Response(
                 {'message': f'{student.email} is already enrolled in this course.'},
                 status=status.HTTP_409_CONFLICT,
@@ -556,17 +717,10 @@ class CourseViewSet(viewsets.ModelViewSet):
                 provider='manual',
                 payment_method=payment_method,
                 notes=notes,
-                enrolled_by=request.user if request.user.is_authenticated else None,
+                enrolled_by=request.user,
                 verified_at=timezone.now(),
             )
-            enrollment = Enrollment.objects.create(
-                user=student,
-                course=course,
-                status='active',
-            )
-            if student.user_type == CustomUser.UserType.READER:
-                student.user_type = CustomUser.UserType.STUDENT
-                student.save(update_fields=['user_type'])
+            enrollment, _ = grant_enrollment(student, course)
 
         return Response({
             'message': f'{student.email} has been enrolled in "{course.title}".',
@@ -590,28 +744,34 @@ class EnrollmentPagination(PageNumberPagination):
 
 
 class EnrollmentViewSet(viewsets.ModelViewSet):
+    """
+    Enrollments are created by the free-enroll POST, Paystack verify/webhook,
+    or admin manual-enroll.  They are never edited through the API (status
+    and course are read-only), and only staff may revoke (DELETE) one.
+    """
     serializer_class = EnrollmentSerializer
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = EnrollmentPagination
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
 
     def get_queryset(self):
-        """Prefetch course → modules → children so EnrollmentSerializer
-        doesn't trigger N+1 when nesting CourseSerializer.
-
-        Annotations provide live progress counts (total_lessons,
-        completed_count) so the serializer never needs per-row queries.
         """
-        qs = Enrollment.objects.select_related(
-            'user', 'course__instructor'
-        ).prefetch_related(
-            'course__modules__lessons',
-            'course__modules__assignments',
-            'course__modules__live_sessions',
-            'course__modules__resources',
+        Progress counts come from correlated subqueries instead of
+        Count() over JOINs (which multiplied enrollments × lessons ×
+        completions rows).  course_details uses the lightweight course
+        serializer, so no curriculum prefetch is needed.
+        """
+        qs = Enrollment.objects.select_related('user').prefetch_related(
+            # One query for all course cards, with their counts annotated
+            # (select_related would leave CourseListSerializer to count per row).
+            Prefetch('course', queryset=annotate_course_counts(
+                Course.objects.select_related('instructor'))),
             'completed_lessons',          # for completed lesson IDs list
         ).annotate(
-            total_lessons=Count('course__modules__lessons', distinct=True),
-            completed_count=Count('completed_lessons', distinct=True),
+            total_lessons=_count_subquery(
+                Lesson.objects.filter(module__course=OuterRef('course')), 'module__course'),
+            completed_count=_count_subquery(
+                LessonCompletion.objects.filter(enrollment=OuterRef('pk')), 'enrollment'),
         )
 
         # Optional ?course=<id> filter (admin/instructor course roster drill-down)
@@ -634,44 +794,47 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
             )
         return qs.filter(user=self.request.user)
 
-    def perform_create(self, serializer):
-        from rest_framework.exceptions import PermissionDenied
-        from users.models import CustomUser
-        
-        course = serializer.validated_data.get('course')
-        user = self.request.user
-        
+    def create(self, request, *args, **kwargs):
+        """Free-course self-enrollment.  Paid courses go through Paystack."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        course = serializer.validated_data['course']
+        user = request.user
+
+        if course.status != 'LIVE' and not user.is_staff:
+            raise PermissionDenied('This course is not open for enrollment.')
+
         # Security: Prevent direct enrollment in paid courses via API
-        if not course.is_free and not user.is_staff:
-             # Paid enrollments must go through the payment verification flow
-             raise PermissionDenied("Direct enrollment is restricted for paid courses. Please complete payment.")
-        
-        # Check if user is already enrolled
-        if Enrollment.objects.filter(user=user, course=course).exists():
+        if course.requires_payment and not user.is_staff:
+            # Paid enrollments must go through the payment verification flow
+            raise PermissionDenied("Direct enrollment is restricted for paid courses. Please complete payment.")
+
+        if Enrollment.objects.filter(user=user, course=course, status__in=ACCESS_STATUSES).exists():
             raise PermissionDenied("You are already enrolled in this course.")
-        
-        # Enrollment + role promotion must succeed or fail together
-        with transaction.atomic():
-            serializer.save(user=user)
-            
-            # Update user role to STUDENT if they're currently a READER
-            if user.user_type == CustomUser.UserType.READER:
-                user.user_type = CustomUser.UserType.STUDENT
-                user.save(update_fields=['user_type'])
+
+        enrollment, _ = grant_enrollment(user, course)
+        enrollment = self.get_queryset().get(pk=enrollment.pk)
+        return Response(self.get_serializer(enrollment).data, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, *args, **kwargs):
+        # Revoking access is an admin decision (refund, chargeback, abuse).
+        # Payment records are kept; only the enrollment is removed.
+        if not request.user.is_staff:
+            raise PermissionDenied('Only admins can revoke an enrollment.')
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=['get'])
     def check(self, request):
-        user_id = request.query_params.get('userId')
+        """Enrollment for the current user and ?courseSlug=.  (userId is ignored.)"""
         course_slug = request.query_params.get('courseSlug')
         
-        if not user_id or not course_slug:
+        if not course_slug:
              return Response({'message': 'Missing parameters'}, status=status.HTTP_400_BAD_REQUEST)
         
-        # Use get_queryset() so select_related/prefetch_related are applied,
-        # preventing N+1 when EnrollmentSerializer nests CourseSerializer.
         enrollment = self.get_queryset().filter(
-            user__id=user_id, 
-            course__slug=course_slug
+            user=request.user,
+            course__slug=course_slug,
+            status__in=ACCESS_STATUSES,
         ).first()
         
         if enrollment:
@@ -682,7 +845,9 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='my-courses')
     def my_courses(self, request):
-        enrollments = self.get_queryset().order_by('-enrolled_at')
+        enrollments = self.get_queryset().filter(
+            user=request.user, status__in=ACCESS_STATUSES
+        ).order_by('-enrolled_at')
         serializer = self.get_serializer(enrollments, many=True)
         return Response(serializer.data)
 
@@ -690,12 +855,17 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
     def complete_lesson(self, request, pk=None):
         enrollment = self.get_object()
         lesson_id = request.data.get('lesson_id')
+
+        # Instructors can read their students' enrollments but must not
+        # record progress on their behalf.
+        if enrollment.user_id != request.user.id:
+            raise PermissionDenied('You can only record progress on your own enrollment.')
+        if enrollment.status not in ACCESS_STATUSES:
+            raise PermissionDenied('This enrollment is not active.')
         
         if not lesson_id:
             return Response({'message': 'Lesson ID required'}, status=status.HTTP_400_BAD_REQUEST)
             
-        # Update specific lesson completion
-        from .models import Lesson, LessonCompletion
         lesson = get_object_or_404(
             Lesson.objects.select_related('module__course'), id=lesson_id
         )
@@ -703,6 +873,9 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
         # Verify lesson belongs to course (no extra queries thanks to select_related)
         if lesson.module.course_id != enrollment.course_id:
              return Response({'message': 'Invalid lesson for this course'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if lesson.module_id not in unlocked_module_ids(lesson.module.course, enrollment):
+            return Response({'message': 'This lesson is not unlocked yet.'}, status=status.HTTP_403_FORBIDDEN)
              
         LessonCompletion.objects.get_or_create(enrollment=enrollment, lesson=lesson)
 
@@ -717,8 +890,14 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
         )
         completed = len(completed_ids)
 
+        # Record course completion so admins can report completion rates.
+        if total and completed >= total and enrollment.status != 'completed':
+            enrollment.status = 'completed'
+            enrollment.save(update_fields=['status', 'updated_at'])
+
         return Response({
             'message': 'Lesson marked as complete',
+            'enrollment_status': enrollment.status,
             'progress': {
                 'completed_count': completed,
                 'total_count': total,
@@ -732,77 +911,70 @@ class EnrollmentViewSet(viewsets.ModelViewSet):
 
 # ──────────── Module-content CRUD ViewSets ────────────
 
-class LessonViewSet(viewsets.ModelViewSet):
+class _ModuleContentViewSet(viewsets.ModelViewSet):
+    """
+    Shared behaviour for instructor content CRUD (lessons, live sessions,
+    resources, assignments).
+
+    These endpoints are for course staff only.  Students read content via
+    /courses/{id}/content/ and /weeks/, which enforce enrollment and week
+    locks, so anonymous and student callers get an empty queryset here.
+    """
+    permission_classes = [IsModuleContentInstructor]
+    model = None
+    ordering = ()
+
+    def get_queryset(self):
+        qs = self.model.objects.select_related('module__course__instructor')
+        course_id = self.request.query_params.get('course')
+        module_id = self.request.query_params.get('module')
+        if course_id:
+            qs = qs.filter(module__course_id=course_id)
+        if module_id:
+            qs = qs.filter(module_id=module_id)
+        user = self.request.user
+        if not user.is_authenticated:
+            return qs.none()
+        if not user.is_staff:
+            qs = qs.filter(module__course__instructor=user)
+        return qs.order_by(*self.ordering) if self.ordering else qs.order_by('pk')
+
+    def _check_module_owner(self, serializer):
+        module = serializer.validated_data.get('module')
+        user = self.request.user
+        if module is not None and not user.is_staff and module.course.instructor_id != user.id:
+            raise PermissionDenied('You can only add content to courses you teach.')
+
+    def perform_create(self, serializer):
+        self._check_module_owner(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._check_module_owner(serializer)
+        serializer.save()
+
+
+class LessonViewSet(_ModuleContentViewSet):
     """CRUD for individual lessons.  Filter with ?course=ID or ?module=ID."""
     serializer_class = LessonDetailSerializer
-    permission_classes = [IsModuleContentInstructor]
-
-    def get_queryset(self):
-        qs = Lesson.objects.select_related('module__course__instructor')
-        course_id = self.request.query_params.get('course')
-        module_id = self.request.query_params.get('module')
-        if course_id:
-            qs = qs.filter(module__course_id=course_id)
-        if module_id:
-            qs = qs.filter(module_id=module_id)
-        user = self.request.user
-        if user.is_authenticated and not user.is_staff:
-            qs = qs.filter(module__course__instructor=user)
-        return qs.order_by('module__order', 'order')
+    model = Lesson
+    ordering = ('module__order', 'order')
 
 
-class LiveSessionViewSet(viewsets.ModelViewSet):
+class LiveSessionViewSet(_ModuleContentViewSet):
     """CRUD for live sessions.  Filter with ?course=ID or ?module=ID."""
     serializer_class = LiveSessionDetailSerializer
-    permission_classes = [IsModuleContentInstructor]
-
-    def get_queryset(self):
-        qs = LiveSession.objects.select_related('module__course__instructor')
-        course_id = self.request.query_params.get('course')
-        module_id = self.request.query_params.get('module')
-        if course_id:
-            qs = qs.filter(module__course_id=course_id)
-        if module_id:
-            qs = qs.filter(module_id=module_id)
-        user = self.request.user
-        if user.is_authenticated and not user.is_staff:
-            qs = qs.filter(module__course__instructor=user)
-        return qs.order_by('date_time')
+    model = LiveSession
+    ordering = ('date_time',)
 
 
-class ResourceViewSet(viewsets.ModelViewSet):
+class ResourceViewSet(_ModuleContentViewSet):
     """CRUD for downloadable resources.  Filter with ?course=ID or ?module=ID."""
     serializer_class = ResourceDetailSerializer
-    permission_classes = [IsModuleContentInstructor]
-
-    def get_queryset(self):
-        qs = Resource.objects.select_related('module__course__instructor')
-        course_id = self.request.query_params.get('course')
-        module_id = self.request.query_params.get('module')
-        if course_id:
-            qs = qs.filter(module__course_id=course_id)
-        if module_id:
-            qs = qs.filter(module_id=module_id)
-        user = self.request.user
-        if user.is_authenticated and not user.is_staff:
-            qs = qs.filter(module__course__instructor=user)
-        return qs
+    model = Resource
 
 
-class AssignmentViewSet(viewsets.ModelViewSet):
+class AssignmentViewSet(_ModuleContentViewSet):
     """CRUD for assignments.  Filter with ?course=ID or ?module=ID."""
     serializer_class = AssignmentDetailSerializer
-    permission_classes = [IsModuleContentInstructor]
-
-    def get_queryset(self):
-        qs = Assignment.objects.select_related('module__course__instructor')
-        course_id = self.request.query_params.get('course')
-        module_id = self.request.query_params.get('module')
-        if course_id:
-            qs = qs.filter(module__course_id=course_id)
-        if module_id:
-            qs = qs.filter(module_id=module_id)
-        user = self.request.user
-        if user.is_authenticated and not user.is_staff:
-            qs = qs.filter(module__course__instructor=user)
-        return qs
+    model = Assignment

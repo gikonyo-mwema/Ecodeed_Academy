@@ -162,12 +162,12 @@ class PostAdmin(admin.ModelAdmin):
         "title", "status_badge", "category", "user",
         "featured", "views", "reading_time", "published_at", "created_at",
     )
-    list_filter = ("status", "featured", "category_fk", "created_at")
+    list_filter = ("status", "featured", "category", "created_at")
     list_editable = ("featured",)
     search_fields = ("title", "excerpt", "content")
     prepopulated_fields = {"slug": ("title",)}
     readonly_fields = ("reading_time", "views", "created_at", "updated_at", "published_at")
-    autocomplete_fields = ("category_fk", "user")
+    autocomplete_fields = ("category", "user")
     filter_horizontal = ("tags", "likes")
     date_hierarchy = "created_at"
     ordering = ("-created_at",)
@@ -177,7 +177,7 @@ class PostAdmin(admin.ModelAdmin):
             "fields": ("title", "slug", "content", "excerpt", "image"),
         }),
         ("Classification", {
-            "fields": ("category", "category_fk", "tags"),
+            "fields": ("category", "tags"),
         }),
         ("Publishing", {
             "fields": ("status", "featured", "published_at", "user"),

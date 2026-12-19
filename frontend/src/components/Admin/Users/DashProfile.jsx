@@ -128,7 +128,7 @@ export default function DashProfile() {
   const handleDeleteUser = async () => {
     setShowModal(false);
     try {
-      const resultAction = await dispatch(deleteUser(currentUser.id || currentUser._id));
+      const resultAction = await dispatch(deleteUser());
       if (deleteUser.fulfilled.match(resultAction)) {
         // Successfully deleted
       }
@@ -270,14 +270,21 @@ export default function DashProfile() {
         )}
       </form>
       <div className="flex flex-row justify-between w-full mt-4">
-        <Button 
-          color="failure" 
-          outline 
-          onClick={() => setShowModal(true)} 
-          className="w-40 transition-transform hover:scale-105"
-        >
-          Delete Account
-        </Button>
+        {currentUser?.isAdmin ? (
+          // The API refuses admin self-deletion so the platform can't lose its last admin.
+          <p className="w-40 text-xs text-gray-500 dark:text-gray-400">
+            Admin accounts can't be deleted here. Ask another admin to remove your admin role first.
+          </p>
+        ) : (
+          <Button
+            color="failure"
+            outline
+            onClick={() => setShowModal(true)}
+            className="w-40 transition-transform hover:scale-105"
+          >
+            Delete Account
+          </Button>
+        )}
         <Button 
           color="gray" 
           outline 

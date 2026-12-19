@@ -351,163 +351,129 @@ def send_contact_confirmation(
     default_retry_delay=120,  # 2-minute delay before retry
     time_limit=600,  # Hard limit: 10 minutes (large bulk sends can take time)
 )
-def send_bulk_broadcast(
-    self,
-    campaign_id: int,
-    recipients: List[Dict],
-    subject: str,
-    html_content: str,
-):
+def send_bulk_broadcast(self, campaign_id: int, **_legacy_kwargs):
     """
-    Send bulk email broadcast to multiple recipients.
+    Send an email campaign that is in the SENDING state.
 
-    This is the main task that processes email campaigns. Since it can involve
-    hundreds or thousands of recipients, it's perfect for Celery.
+    The audience is resolved here, at send time, so people who unsubscribe
+    after a campaign is created are skipped. Each recipient gets their own
+    unsubscribe link. Safe to run twice: a cache lock stops concurrent runs,
+    a cancelled or finished campaign is skipped, and addresses already
+    marked SENT for this campaign are never emailed again (so a retry after
+    a partial failure only resends what failed).
 
-    Args:
-        campaign_id: ID of the EmailCampaign record (for tracking)
-        recipients: List of {'email': '...', 'name': '...'} dicts
-        subject: Email subject line
-        html_content: HTML body of the email
-
-    Returns:
-        dict: {'sent': int, 'failed': int, 'campaign_id': int}
-
-    PERFORMANCE:
-    ────────────
-    - Sends in batches of 50 recipients per API call
-    - Typical speed: 10-20 recipients per second
-    - 100 recipients: ~5 seconds
-    - 1000 recipients: ~50 seconds
-    - All processing happens in background; user sees instant response
-
-    NOTE:
-    ─────
-    Results stored in Redis for admin dashboard to check later.
-    Per-recipient delivery status written to EmailDeliveryLog rows.
+    Older queued messages also carried recipients/subject/html_content;
+    those are ignored and recomputed from the campaign row.
     """
+    from django.core.cache import cache
+    from messages_app.audience import (
+        campaign_html, course_update_html, make_unsubscribe_token, resolve_audience,
+    )
     from messages_app.models import EmailCampaign, EmailDeliveryLog
 
-    try:
-        logger.info(f'[CELERY] Starting bulk broadcast campaign {campaign_id} to {len(recipients)} recipients')
+    lock_key = f'campaign-send:{campaign_id}'
+    if not cache.add(lock_key, 1, timeout=60 * 60):
+        logger.warning(f'[CELERY] Campaign {campaign_id} is already being sent; skipping')
+        return {'campaign_id': campaign_id, 'skipped': 'already running'}
 
-        # Pre-create PENDING delivery rows for every recipient
+    try:
+        campaign = EmailCampaign.objects.filter(pk=campaign_id).first()
+        if campaign is None or campaign.status != EmailCampaign.Status.SENDING:
+            logger.info(f'[CELERY] Campaign {campaign_id} is not ready to send; skipping')
+            return {'campaign_id': campaign_id, 'skipped': campaign.status if campaign else 'missing'}
+
+        recipients = resolve_audience(campaign)
         EmailDeliveryLog.objects.bulk_create(
             [
                 EmailDeliveryLog(
-                    campaign_id=campaign_id,
+                    campaign=campaign,
                     recipient_email=r['email'],
-                    recipient_name=r.get('name', ''),
+                    recipient_name=r['name'],
                     status=EmailDeliveryLog.DeliveryStatus.PENDING,
                 )
                 for r in recipients
             ],
-            ignore_conflicts=True,  # safe to re-queue after a retry
+            ignore_conflicts=True,  # rows from an earlier attempt are kept
         )
-
-        # Send emails and get per-batch results
-        result = send_bulk_email_tracked(
-            recipients=recipients,
-            subject=subject,
-            html_content=html_content,
+        log_ids = dict(
+            EmailDeliveryLog.objects.filter(campaign=campaign)
+            .exclude(status=EmailDeliveryLog.DeliveryStatus.SENT)
+            .values_list('recipient_email', 'pk')
         )
+        if campaign.is_course_update:
+            # Service email to enrolled students: no marketing unsubscribe link.
+            to_send = [r for r in recipients if r['email'] in log_ids]
+            html_content = course_update_html(campaign.body, campaign.course)
+        else:
+            to_send = [
+                {**r, 'params': {'unsubscribe_token': make_unsubscribe_token(log_ids[r['email']])}}
+                for r in recipients if r['email'] in log_ids
+            ]
+            html_content = campaign_html(campaign.body)
+        logger.info(f'[CELERY] Sending campaign {campaign_id} to {len(to_send)} recipients')
 
-        # Update delivery logs per batch
-        now = timezone.now()
-        for batch in result.get('batches', []):
+        def record_batch(batch):
+            # Written per batch, so a retry after a crash or network error
+            # never re-sends batches that already went out.
+            logs = EmailDeliveryLog.objects.filter(campaign=campaign, recipient_email__in=batch['emails'])
             if batch['success']:
-                EmailDeliveryLog.objects.filter(
-                    campaign_id=campaign_id,
-                    recipient_email__in=batch['emails'],
-                ).update(status=EmailDeliveryLog.DeliveryStatus.SENT, sent_at=now)
+                logs.update(status=EmailDeliveryLog.DeliveryStatus.SENT, sent_at=timezone.now(), error_message='')
             else:
-                EmailDeliveryLog.objects.filter(
-                    campaign_id=campaign_id,
-                    recipient_email__in=batch['emails'],
-                ).update(
-                    status=EmailDeliveryLog.DeliveryStatus.FAILED,
-                    error_message=batch['error'],
-                )
+                logs.update(status=EmailDeliveryLog.DeliveryStatus.FAILED, error_message=batch['error'])
 
-        # Update campaign status in database
-        try:
-            campaign = EmailCampaign.objects.get(id=campaign_id)
-            campaign.recipient_count = result['sent']
-            campaign.status = (
-                EmailCampaign.Status.SENT if result['failed'] == 0
-                else EmailCampaign.Status.FAILED
-            )
-            campaign.sent_at = now
-            campaign.save(update_fields=['recipient_count', 'status', 'sent_at'])
-            logger.info(f'[CELERY] ✅ Campaign {campaign_id} complete: {result["sent"]} sent, {result["failed"]} failed')
-        except EmailCampaign.DoesNotExist:
-            logger.error(f'[CELERY] Campaign {campaign_id} not found in database')
+        result = send_bulk_email_tracked(
+            recipients=to_send,
+            subject=campaign.subject,
+            html_content=html_content,
+            on_batch=record_batch,
+        )
 
-        return {
-            'sent': result['sent'],
-            'failed': result['failed'],
-            'campaign_id': campaign_id,
-        }
+        now = timezone.now()
+        campaign.recipient_count = EmailDeliveryLog.objects.filter(
+            campaign=campaign, status=EmailDeliveryLog.DeliveryStatus.SENT,
+        ).count()
+        if result['failed'] == 0:
+            campaign.status = EmailCampaign.Status.SENT
+        elif campaign.recipient_count:
+            campaign.status = EmailCampaign.Status.PARTIALLY_SENT
+        else:
+            campaign.status = EmailCampaign.Status.FAILED
+        campaign.sent_at = now
+        campaign.save(update_fields=['recipient_count', 'status', 'sent_at'])
+        logger.info(f'[CELERY] Campaign {campaign_id} complete: {result["sent"]} sent, {result["failed"]} failed')
+        return {'sent': result['sent'], 'failed': result['failed'], 'campaign_id': campaign_id}
 
     except Exception as exc:
         logger.error(f'[CELERY] Error in bulk broadcast for campaign {campaign_id}: {exc}')
-        # Retry once after 2 minutes
         raise self.retry(exc=exc, countdown=120 * (2 ** self.request.retries))
+    finally:
+        cache.delete(lock_key)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# COURSE NOTIFICATION TASKS
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@shared_task(
-    bind=True,
-    max_retries=2,
-    default_retry_delay=120,
-    time_limit=600,
-)
-def send_course_notification(
-    self,
-    course_id: int,
-    instructor_name: str,
-    recipients: List[Dict],
-    subject: str,
-    body: str,
-):
+@shared_task(name='messages_app.dispatch_due_campaigns')
+def dispatch_due_campaigns():
     """
-    Send course notification email to all enrolled students.
+    Queue scheduled campaigns whose time has come (run every minute by beat).
 
-    Instructors use this to notify their class about deadlines, updates, etc.
-
-    Args:
-        course_id: ID of the course
-        instructor_name: Name of the instructor (for logging)
-        recipients: List of {'email': '...', 'name': '...'} student dicts
-        subject: Email subject
-        body: HTML email body
-
-    Returns:
-        dict: {'sent': int, 'failed': int, 'course_id': int}
+    Scheduling through the database instead of long Celery ETAs avoids
+    Redis redelivering ETA tasks after its visibility timeout (duplicate
+    sends), and lets Cancel work simply by changing the status.
     """
-    try:
-        logger.info(f'[CELERY] Sending course notification for course {course_id} from {instructor_name} to {len(recipients)} students')
+    from messages_app.models import EmailCampaign
 
-        result = send_bulk_email(
-            recipients=recipients,
-            subject=subject,
-            html_content=body,
-        )
-
-        logger.info(f'[CELERY] ✅ Course notification complete: {result["sent"]} sent, {result["failed"]} failed')
-
-        return {
-            'sent': result['sent'],
-            'failed': result['failed'],
-            'course_id': course_id,
-        }
-
-    except Exception as exc:
-        logger.error(f'[CELERY] Error in course notification for course {course_id}: {exc}')
-        raise self.retry(exc=exc, countdown=120 * (2 ** self.request.retries))
+    due = EmailCampaign.objects.filter(
+        status=EmailCampaign.Status.SCHEDULED, scheduled_at__lte=timezone.now(),
+    ).values_list('pk', flat=True)
+    queued = 0
+    for pk in list(due):
+        # Conditional update: only one dispatcher run can claim a campaign.
+        claimed = EmailCampaign.objects.filter(
+            pk=pk, status=EmailCampaign.Status.SCHEDULED,
+        ).update(status=EmailCampaign.Status.SENDING)
+        if claimed:
+            send_bulk_broadcast.delay(pk)
+            queued += 1
+    return queued
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

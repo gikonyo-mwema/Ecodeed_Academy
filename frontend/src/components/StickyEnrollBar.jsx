@@ -20,7 +20,8 @@ export default function StickyEnrollBar({
   onEnroll, 
   onNotify, 
   isEnrolled,
-  processing 
+  processing,
+  isUpcoming = false,
 }) {
   const [show, setShow] = useState(false);
 
@@ -52,39 +53,42 @@ export default function StickyEnrollBar({
             {!course?.isFree ? (
               <div className="text-right">
                 <p className="text-lg font-bold text-white">
-                  Ksh {course?.price?.toLocaleString()}
+                  KES {Number(course?.price || 0).toLocaleString()}
                 </p>
                 <p className="text-xs text-white/55">one-time</p>
               </div>
             ) : (
               <div className="border-l border-white/20 pl-5">
                 <span className="text-sm font-bold text-brand-yellow">Free course</span>
-                <span className="mt-0.5 block text-xs text-white/55">Lifetime access</span>
+                <span className="mt-0.5 block text-xs text-white/55">No payment needed</span>
               </div>
             )}
           </div>
 
-          {/* Right: Buttons */}
+          {/* Right: one clear action — Notify for upcoming cohorts, Enroll otherwise */}
           <div className="flex w-auto shrink-0 gap-2 sm:w-auto">
-            <Button
-              size="sm"
-              color="light"
-              onClick={onNotify}
-              className="flex items-center justify-center gap-2 !border-white/25 !bg-transparent !text-white hover:!bg-white/10 sm:flex-none"
-            >
-              <HiOutlineBell className="w-4 h-4" />
-              <span className="hidden sm:inline">Notify me</span>
-            </Button>
-            <Button
-              size="sm"
-              color="none"
-              onClick={onEnroll}
-              disabled={processing}
-              className="flex items-center justify-center gap-2 !bg-brand-yellow !text-[#102c2a] hover:!bg-brand-yellow/90 !font-bold !shadow-md sm:flex-none"
-            >
-              <span>{course?.isFree ? 'Start learning' : 'Enroll now'}</span>
-              <HiOutlineArrowRight className="hidden h-4 w-4 sm:block" />
-            </Button>
+            {isUpcoming ? (
+              <Button
+                size="sm"
+                color="none"
+                onClick={onNotify}
+                className="flex items-center justify-center gap-2 !bg-brand-yellow !text-[#102c2a] hover:!bg-brand-yellow/90 !font-bold !shadow-md"
+              >
+                <HiOutlineBell className="w-4 h-4" />
+                <span>Notify me</span>
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                color="none"
+                onClick={onEnroll}
+                disabled={processing}
+                className="flex items-center justify-center gap-2 !bg-brand-yellow !text-[#102c2a] hover:!bg-brand-yellow/90 !font-bold !shadow-md sm:flex-none"
+              >
+                <span>{course?.isFree ? 'Start learning' : 'Enroll now'}</span>
+                <HiOutlineArrowRight className="hidden h-4 w-4 sm:block" />
+              </Button>
+            )}
           </div>
         </div>
       </div>

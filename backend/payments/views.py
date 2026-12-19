@@ -78,15 +78,17 @@ PAYSTACK_WEBHOOK_SECRET - For signature validation (PaystackWebhookView)
 """
 
 import logging
+from urllib.parse import quote
+
 import requests
 from django.conf import settings
-from django.db import transaction
 from rest_framework import views, status, permissions, viewsets
 from rest_framework.response import Response
-from django.utils import timezone
+from .fulfilment import FulfilmentError, fulfil_charge, resolve_payer
 from .models import Payment
 from .serializers import PaymentSerializer
-from courses.models import Course, Enrollment
+
+PAYSTACK_TIMEOUT_SECONDS = 15
 
 logger = logging.getLogger(__name__)
 
@@ -139,63 +141,38 @@ class VerifyPaymentView(views.APIView):
         reference = request.data.get('reference')
         if not reference:
             return Response({'message': 'No reference provided'}, status=status.HTTP_400_BAD_REQUEST)
-            
+
         paystack_secret_key = getattr(settings, 'PAYSTACK_SECRET_KEY', None)
         if not paystack_secret_key:
-             return Response({'message': 'Server configuration error'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-             
+            return Response({'message': 'Server configuration error'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
         try:
-            headers = {'Authorization': f'Bearer {paystack_secret_key}'}
-            url = f'https://api.paystack.co/transaction/verify/{reference}'
-            response = requests.get(url, headers=headers)
+            # Bounded timeout: a slow Paystack must not pin a Gunicorn worker.
+            response = requests.get(
+                f'https://api.paystack.co/transaction/verify/{quote(str(reference), safe="")}',
+                headers={'Authorization': f'Bearer {paystack_secret_key}'},
+                timeout=PAYSTACK_TIMEOUT_SECONDS,
+            )
             res_data = response.json()
-            
-            if not res_data.get('status'):
-                 return Response({'message': 'Verification failed at provider'}, status=status.HTTP_400_BAD_REQUEST)
-                 
-            data = res_data.get('data', {})
-            if data.get('status') != 'success':
-                 return Response({'message': 'Transaction not successful'}, status=status.HTTP_400_BAD_REQUEST)
-            
-            metadata = data.get('metadata', {})
-            course_id = metadata.get('courseId')
-            payment_channel = data.get('channel')
-            
-            with transaction.atomic():
-                payment, created = Payment.objects.get_or_create(
-                    reference=reference,
-                    defaults={
-                        'user': request.user,
-                        'amount': data.get('amount') / 100, 
-                        'email': data.get('customer', {}).get('email'),
-                        'status': 'success',
-                        'verified_at': timezone.now(),
-                        'payment_method': payment_channel
-                    }
-                )
+        except (requests.RequestException, ValueError):
+            logger.exception('Paystack verify request failed for ref=%s', reference)
+            return Response(
+                {'message': 'Could not reach the payment provider. Your payment is safe; '
+                            'access will be granted automatically, or try again shortly.',
+                 'reference': reference},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
-                if not course_id:
-                    return Response({'message': 'Course ID missing in transaction metadata'}, status=status.HTTP_400_BAD_REQUEST)
+        if not res_data.get('status'):
+            return Response({'message': 'Verification failed at provider'}, status=status.HTTP_400_BAD_REQUEST)
 
-                try:
-                    course = Course.objects.get(pk=course_id)
-                except Course.DoesNotExist:
-                    return Response({'message': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            fulfil_charge(res_data.get('data') or {}, request.user)
+        except FulfilmentError as exc:
+            return Response({'message': exc.message, 'reference': reference}, status=exc.status_code)
 
-                payment.course = course
-                payment.save()
+        return Response({'message': 'Payment verified and enrollment active'}, status=status.HTTP_200_OK)
 
-                Enrollment.objects.get_or_create(
-                    user=request.user,
-                    course=course,
-                    defaults={'status': 'active'}
-                )
-            
-            return Response({'message': 'Payment verified and enrollment active'}, status=status.HTTP_200_OK)
-
-        except Exception:
-            logger.exception('Payment verification failed for ref=%s', reference)
-            return Response({'message': 'Verification processing failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 class PaymentViewSet(viewsets.ReadOnlyModelViewSet):
     """
@@ -313,52 +290,31 @@ class PaystackWebhookView(views.APIView):
     authentication_classes = []
 
     def post(self, request):
-        secret = getattr(settings, 'PAYSTACK_WEBHOOK_SECRET', '')
+        # Paystack signs webhooks with the account secret key.  A dedicated
+        # PAYSTACK_WEBHOOK_SECRET is honoured if set, but is not required.
+        secret = getattr(settings, 'PAYSTACK_WEBHOOK_SECRET', '') or getattr(settings, 'PAYSTACK_SECRET_KEY', '')
         if not secret:
-            logger.error('PAYSTACK_WEBHOOK_SECRET is not configured — rejecting webhook')
+            logger.error('Paystack secret is not configured — rejecting webhook')
             return Response({'detail': 'webhook not configured'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         header_sig = request.META.get('HTTP_X_PAYSTACK_SIGNATURE', '')
         if not header_sig:
             return Response({'detail': 'missing signature'}, status=status.HTTP_400_BAD_REQUEST)
+
         computed = hmac.new(secret.encode(), request.body, hashlib.sha512).hexdigest()
         if not hmac.compare_digest(computed, header_sig):
             return Response({'detail': 'invalid signature'}, status=status.HTTP_400_BAD_REQUEST)
 
-        event = request.data.get('event')
-        data = request.data.get('data', {})
-        reference = data.get('reference')
+        if request.data.get('event') != 'charge.success':
+            return Response({'received': True})
 
-        # update or create payment record + enrollment atomically
-        with transaction.atomic():
-            payment, created = Payment.objects.get_or_create(
-                reference=reference,
-                defaults={
-                    'user': None,
-                    'amount': data.get('amount', 0) / 100,
-                    'email': data.get('customer', {}).get('email', ''),
-                    'status': 'success' if event == 'charge.success' else 'pending',
-                    'provider': 'paystack',
-                }
-            )
+        data = request.data.get('data') or {}
+        try:
+            # Enrols the student even if they closed the browser before the
+            # frontend verify call ran.
+            fulfil_charge(data, resolve_payer(data))
+        except FulfilmentError as exc:
+            logger.warning('Webhook charge ref=%s not fulfilled: %s', data.get('reference'), exc.message)
 
-            if not created and event == 'charge.success':
-                payment.status = 'success'
-                payment.verified_at = timezone.now()
-                payment.save()
-
-            # enroll user if courseId present and payment just succeeded
-            if event == 'charge.success':
-                metadata = data.get('metadata', {})
-                course_id = metadata.get('courseId')
-                if course_id and payment.user:
-                    try:
-                        course = Course.objects.get(pk=course_id)
-                        Enrollment.objects.get_or_create(
-                            user=payment.user,
-                            course=course,
-                            defaults={'status': 'active'}
-                        )
-                    except Course.DoesNotExist:
-                        pass
-
+        # Always 200 so Paystack stops retrying a charge we have recorded.
         return Response({'received': True})

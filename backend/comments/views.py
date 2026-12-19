@@ -6,9 +6,8 @@ preserved for backward compatibility.  New ``/v1/`` routes use cleaner
 REST conventions.
 """
 
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
@@ -21,6 +20,7 @@ from posts.models import Post
 from .lesson_models import LessonComment
 from .models import Comment
 from .serializers import (
+    AdminCommentSerializer,
     CommentCreateSerializer,
     CommentSerializer,
     LessonCommentSerializer,
@@ -31,17 +31,31 @@ from .serializers import (
 # Permissions
 # ---------------------------------------------------------------------------
 class IsOwnerOrAdmin(permissions.BasePermission):
-    """Allow object-level actions only to the author or staff."""
+    """
+    Reads are open; writes to an existing comment are limited to its
+    author or staff.
+
+    Applied at viewset level so the router's default PUT/PATCH/DELETE
+    routes get the same ownership check as the legacy edit/delete actions.
+    """
 
     def has_object_permission(self, request, view, obj):
-        if request.user.is_superuser or request.user.is_staff:
+        if request.method in permissions.SAFE_METHODS:
             return True
-        return obj.user == request.user
+        user = request.user
+        if not (user and user.is_authenticated):
+            return False
+        if user.is_superuser or user.is_staff:
+            return True
+        return obj.user_id == user.id
 
 
 # ---------------------------------------------------------------------------
 # Throttling — spam protection
 # ---------------------------------------------------------------------------
+COMMENT_MAX_LENGTH = 2000
+
+
 class CommentCreateThrottle(UserRateThrottle):
     """Limit comment creation to 10 per minute per user."""
     rate = "10/min"
@@ -80,7 +94,7 @@ def _approved_replies_prefetch():
 class CommentViewSet(viewsets.ModelViewSet):
     queryset = Comment.objects.all()
     serializer_class = CommentSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrAdmin]
     lookup_field = "id"
 
     # ---- helpers ----------------------------------------------------------
@@ -93,6 +107,27 @@ class CommentViewSet(viewsets.ModelViewSet):
             .prefetch_related("likes", _approved_replies_prefetch())
         )
 
+    def _is_staff(self):
+        user = self.request.user
+        return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser))
+
+    def get_queryset(self):
+        """
+        Staff see everything. Everyone else sees approved comments on
+        published posts, plus their own comments (so authors can still
+        edit or delete a comment that is pending or was moderated).
+        """
+        qs = self._base_qs()
+        if self._is_staff():
+            return qs
+        visible = Q(status=Comment.Status.APPROVED)
+        if self.request.user.is_authenticated:
+            visible |= Q(user=self.request.user)
+        return qs.filter(visible, post__status=Post.Status.PUBLISHED)
+
+    def perform_update(self, serializer):
+        serializer.save(is_edited=True)
+
     # ---- Create -----------------------------------------------------------
 
     def get_throttles(self):
@@ -104,13 +139,15 @@ class CommentViewSet(viewsets.ModelViewSet):
         ser = CommentCreateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
 
-        post = get_object_or_404(Post, id=ser.validated_data["postId"])
+        post = get_object_or_404(
+            Post, id=ser.validated_data["postId"], status=Post.Status.PUBLISHED,
+        )
 
         parent = None
         parent_id = ser.validated_data.get("parentId")
         if parent_id:
             parent = get_object_or_404(
-                Comment, id=parent_id, post=post,
+                Comment, id=parent_id, post=post, status=Comment.Status.APPROVED,
             )
             # Only allow one level of nesting: if parent already is a reply,
             # attach to the root parent instead.
@@ -130,7 +167,7 @@ class CommentViewSet(viewsets.ModelViewSet):
             .get(pk=comment.pk)
         )
         return Response(
-            CommentSerializer(comment).data,
+            CommentSerializer(comment, context=self.get_serializer_context()).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -148,6 +185,11 @@ class CommentViewSet(viewsets.ModelViewSet):
         """
         if not postId:
             postId = request.query_params.get("postId")
+        if not str(postId or "").isdigit():
+            return Response(
+                {"message": "A numeric postId is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         comments = (
             self._base_qs()
@@ -158,6 +200,8 @@ class CommentViewSet(viewsets.ModelViewSet):
             )
             .order_by("-created_at")
         )
+        if not self._is_staff():
+            comments = comments.filter(post__status=Post.Status.PUBLISHED)
 
         # Optional pagination via ?page= query param
         page = request.query_params.get("page")
@@ -165,10 +209,10 @@ class CommentViewSet(viewsets.ModelViewSet):
             paginator = CommentPagination()
             page_qs = paginator.paginate_queryset(comments, request)
             return paginator.get_paginated_response(
-                CommentSerializer(page_qs, many=True).data
+                CommentSerializer(page_qs, many=True, context=self.get_serializer_context()).data
             )
 
-        serializer = CommentSerializer(comments, many=True)
+        serializer = CommentSerializer(comments, many=True, context=self.get_serializer_context())
         return Response(serializer.data)
 
     # ---- Admin: list all comments -----------------------------------------
@@ -185,40 +229,45 @@ class CommentViewSet(viewsets.ModelViewSet):
                 {"message": "Unauthorized"}, status=status.HTTP_403_FORBIDDEN,
             )
 
-        start_index = int(request.query_params.get("startIndex", 0))
-        limit = int(request.query_params.get("limit", 9))
+        try:
+            start_index = max(0, int(request.query_params.get("startIndex", 0)))
+            limit = min(100, max(1, int(request.query_params.get("limit", 20))))
+        except (TypeError, ValueError):
+            return Response(
+                {"message": "startIndex and limit must be numbers."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         sort_dir = request.query_params.get("sort", "desc")
         order_field = "-created_at" if sort_dir == "desc" else "created_at"
 
         # Optional status filter for moderation
         status_filter = request.query_params.get("status")
+        valid_statuses = {c[0] for c in Comment.Status.choices}
+        if status_filter and status_filter not in valid_statuses:
+            return Response(
+                {"message": f"Invalid status. Choose from: {sorted(valid_statuses)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        qs = self._base_qs().order_by(order_field)
+        qs = self._base_qs().select_related("post").order_by(order_field)
         if status_filter:
             qs = qs.filter(status=status_filter)
 
         total_comments = qs.count()
         comments = qs[start_index : start_index + limit]
 
-        now = timezone.now()
-        last_month_comments = qs.filter(
-            created_at__month=now.month, created_at__year=now.year,
-        ).count()
-
-        # Moderation counts
-        pending_count = Comment.objects.filter(
-            status=Comment.Status.PENDING
-        ).count()
-        spam_count = Comment.objects.filter(
-            status=Comment.Status.SPAM
-        ).count()
+        # Per-status counts for the moderation tabs, in one query.
+        counts = Comment.objects.aggregate(
+            all=Count("pk"),
+            **{value: Count("pk", filter=Q(status=value)) for value in valid_statuses},
+        )
 
         return Response({
-            "comments": CommentSerializer(comments, many=True).data,
+            "comments": AdminCommentSerializer(comments, many=True, context=self.get_serializer_context()).data,
             "totalComments": total_comments,
-            "lastMonthComments": last_month_comments,
-            "pendingCount": pending_count,
-            "spamCount": spam_count,
+            "statusCounts": counts,
+            "pendingCount": counts[Comment.Status.PENDING],
+            "spamCount": counts[Comment.Status.SPAM],
         })
 
     # ---- Like / unlike ----------------------------------------------------
@@ -238,13 +287,13 @@ class CommentViewSet(viewsets.ModelViewSet):
 
         # Re-fetch with joins for consistent response shape
         comment = self._base_qs().get(pk=comment.pk)
-        return Response(CommentSerializer(comment).data)
+        return Response(CommentSerializer(comment, context=self.get_serializer_context()).data)
 
     # ---- Edit -------------------------------------------------------------
 
     @action(
         detail=True, methods=["put"],
-        permission_classes=[IsOwnerOrAdmin],
+        permission_classes=[permissions.IsAuthenticated, IsOwnerOrAdmin],
     )
     def editComment(self, request, id=None):
         comment = self.get_object()
@@ -254,18 +303,23 @@ class CommentViewSet(viewsets.ModelViewSet):
                 {"message": "Content is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if len(new_content) > COMMENT_MAX_LENGTH:
+            return Response(
+                {"message": f"Comments are limited to {COMMENT_MAX_LENGTH} characters."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         comment.content = new_content
         comment.is_edited = True
         comment.save()
 
         comment = self._base_qs().get(pk=comment.pk)
-        return Response(CommentSerializer(comment).data)
+        return Response(CommentSerializer(comment, context=self.get_serializer_context()).data)
 
     # ---- Delete -----------------------------------------------------------
 
     @action(
         detail=True, methods=["delete"],
-        permission_classes=[IsOwnerOrAdmin],
+        permission_classes=[permissions.IsAuthenticated, IsOwnerOrAdmin],
     )
     def deleteComment(self, request, id=None):
         comment = self.get_object()
@@ -295,7 +349,7 @@ class CommentViewSet(viewsets.ModelViewSet):
         comment.status = new_status
         comment.save(update_fields=["status", "updated_at"])
         comment = self._base_qs().get(pk=comment.pk)
-        return Response(CommentSerializer(comment).data)
+        return Response(CommentSerializer(comment, context=self.get_serializer_context()).data)
 
     @action(
         detail=False, methods=["post"],
@@ -325,7 +379,7 @@ class CommentViewSet(viewsets.ModelViewSet):
 class LessonCommentViewSet(viewsets.ModelViewSet):
     queryset = LessonComment.objects.all()
     serializer_class = LessonCommentSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrAdmin]
     lookup_field = "id"
 
     def create(self, request, *args, **kwargs):
@@ -379,14 +433,14 @@ class LessonCommentViewSet(viewsets.ModelViewSet):
 
         return Response(self.get_serializer(comment).data)
 
-    @action(detail=True, methods=['put'], permission_classes=[IsOwnerOrAdmin])
+    @action(detail=True, methods=['put'], permission_classes=[permissions.IsAuthenticated, IsOwnerOrAdmin])
     def editComment(self, request, id=None):
         comment = self.get_object()
         comment.content = request.data.get('content', comment.content)
         comment.save()
         return Response(self.get_serializer(comment).data)
 
-    @action(detail=True, methods=['delete'], permission_classes=[IsOwnerOrAdmin])
+    @action(detail=True, methods=['delete'], permission_classes=[permissions.IsAuthenticated, IsOwnerOrAdmin])
     def deleteComment(self, request, id=None):
         return self.destroy(request)
 

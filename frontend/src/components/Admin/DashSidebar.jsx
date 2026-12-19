@@ -1,81 +1,13 @@
 /**
- * Dashboard Sidebar Component
- * 
- * Responsive role-aware navigation sidebar for admin and instructor dashboards.
- * Intelligently shows/hides menu items based on user role to prevent unauthorized access.
- * 
- * ═══════════════════════════════════════════════════════════════════════════════════
- * ROLE-BASED MENU STRUCTURE
- * ═══════════════════════════════════════════════════════════════════════════════════
- * 
- * ADMIN USERS see (complete menu):
- * ├─ Overview (dashboard)
- * ├─ Profile (settings)
- * ├─ Teaching (collapsible)
- * │  └─ All Courses
- * └─ Platform Management (admin-only tabs)
- *    ├─ Posts (moderation)
- *    ├─ Users (role management)
- *    ├─ Comments (discussion moderation)
- *    ├─ Newsletter (bulk email)
- *    ├─ Announcement (platform announcements)
- *    ├─ Services (service management)
- *    └─ About Us (page content management)
- * └─ Sign Out
- * 
- * INSTRUCTOR USERS see (teaching-focused menu):
- * ├─ Overview (personal dashboard)
- * ├─ Profile (settings)
- * ├─ Teaching (collapsible)
- * │  ├─ My Courses
- * │  ├─ My Students
- * │  └─ My Earnings
- * └─ Sign Out
- * 
- * (Admin-only sections are completely hidden from instructors)
- * 
- * ═══════════════════════════════════════════════════════════════════════════════════
- * RESPONSIVE BEHAVIOR
- * ═══════════════════════════════════════════════════════════════════════════════════
- * 
- * DESKTOP (md and above):
- * - Sidebar is sticky, always visible
- * - Collapse toggle button in bottom-right corner
- * - When collapsed: icons only, text hidden, tooltips on hover
- * - When expanded: full width (w-56) with text labels
- * 
- * MOBILE (below md):
- * - Hamburger menu toggle in fixed position (top-left)
- * - Sidebar slides in from left with z-40 stacking
- * - Semi-transparent overlay behind sidebar
- * - Auto-closes when clicking a menu item or overlay
- * - Full width when open
- * 
- * ═══════════════════════════════════════════════════════════════════════════════════
- * FEATURES
- * ═══════════════════════════════════════════════════════════════════════════════════
- * 
- * Active State Indication:
- * - Current tab highlighted with active styling
- * - Teaching section expands automatically if viewing course tabs
- * 
- * Tooltips:
- * - Appear on hover when sidebar is collapsed (desktop)
- * - Text labels disappear when collapsed for cleaner UI
- * 
- * Sign Out:
- * - Dispatches Redux signOut action
- * - Redirects to /sign-in on success
- * - Error handling with console logging
- * 
- * ═══════════════════════════════════════════════════════════════════════════════════
+ * Dashboard sidebar: role-aware navigation via ?tab=.
+ * Admins: Overview, Profile, Courses, then the admin tabs below.
+ * Instructors: Overview, Profile, and a Teaching group (My Courses,
+ * My Students, My Earnings).
+ * Collapses to icons on desktop; slides in over the page on mobile.
+ * AdminDashboard enforces the same role rules for typed URLs.
  *
  * @component
- * @version 2.0.0
  * @author Gikonyo Mwema
- * @example
- * // Renders role-aware navigation sidebar for admin/instructor dashboard
- * <DashSidebar />
  */
 
 import React, { useEffect, useState } from "react";
@@ -191,13 +123,8 @@ export default function DashSidebar() {
         { id: "my-earnings", name: "My Earnings", icon: HiCurrencyDollar },
       ];
 
-  /**
-   * DETECT IF COURSE TABS SECTION IS ACTIVE
-   * Returns true if current tab is one of the course tabs
-   * or if tab starts with 'course-detail-' (drill-down view)
-   * This keeps the Teaching collapse open when inside course views
-   */
-  const isCourseTabActive = courseTabs.some(t => t.id === tab) || tab?.startsWith('course-detail');
+  // Keep the Teaching group open while one of its tabs is active.
+  const isCourseTabActive = courseTabs.some(t => t.id === tab);
 
   return (
     <>
@@ -258,7 +185,7 @@ export default function DashSidebar() {
             {isAdmin && (
               <Tooltip content="Courses" placement="right" trigger={collapsed ? "hover" : null}>
                 <Sidebar.Item
-                  active={tab === "courses" || tab?.startsWith('course-detail')}
+                  active={tab === "courses"}
                   icon={HiAcademicCap}
                   onClick={() => handleTabClick("courses")}
                   as="button"

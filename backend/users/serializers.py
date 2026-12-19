@@ -51,19 +51,22 @@ class UserSerializer(serializers.ModelSerializer):
     profilePicture = serializers.URLField(source='profile_picture', read_only=True)
     phoneNumber = serializers.CharField(source='phone_number', read_only=True)
     createdAt = serializers.DateTimeField(source='date_joined', read_only=True)
+    isActive = serializers.BooleanField(source='is_active', read_only=True)
+    isSuperuser = serializers.BooleanField(source='is_superuser', read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', '_id', 'email', 'username', 'first_name', 'firstName', 
-                'last_name', 'lastName', 'user_type', 'profile_picture', 'profilePicture', 
-                'bio', 'phone_number', 'phoneNumber', 'date_joined', 'createdAt', 
-                'isAdmin', 'isInstructor', 'hasEnrollments']
-        read_only_fields = ['id', '_id', 'username', 'date_joined', 'createdAt', 
+        fields = ['id', '_id', 'email', 'username', 'first_name', 'firstName',
+                'last_name', 'lastName', 'user_type', 'profile_picture', 'profilePicture',
+                'bio', 'phone_number', 'phoneNumber', 'date_joined', 'createdAt',
+                'isAdmin', 'isInstructor', 'hasEnrollments', 'isActive', 'isSuperuser']
+        # Roles change only through UserViewSet.updateRole (admin-only, guarded).
+        read_only_fields = ['id', '_id', 'username', 'user_type', 'date_joined', 'createdAt',
                            'isAdmin', 'isInstructor', 'hasEnrollments']
 
     def get_isAdmin(self, obj):
-        """Check if user is an admin."""
-        return obj.user_type == 'ADMIN' or obj.is_staff or obj.is_superuser
+        """Check if user is an admin (see CustomUser.is_admin)."""
+        return obj.is_admin
     
     def get_isInstructor(self, obj):
         """Check if user is an instructor/tutor (MENTOR type)."""
@@ -71,9 +74,44 @@ class UserSerializer(serializers.ModelSerializer):
     
     def get_hasEnrollments(self, obj):
         """Check if user has any course enrollments (is a student)."""
+        # List views annotate this to avoid one query per row.
+        if hasattr(obj, 'has_enrollments'):
+            return obj.has_enrollments
         # Import here to avoid circular imports
         from courses.models import Enrollment
         return Enrollment.objects.filter(user=obj).exists()
+
+
+class PublicUserSerializer(serializers.ModelSerializer):
+    """
+    Public author/commenter identity for content anyone can read
+    (blog posts, comments, replies).
+
+    Exposes only a display name and avatar. Never add email, phone,
+    role or enrollment data here: these payloads are served to
+    anonymous visitors.
+
+    Fields:
+        id, _id (int): User identifier (for ownership checks in the UI).
+        firstName, lastName (str): Name parts.
+        displayName (str): Full name, falling back to a neutral label.
+        profilePicture (str): Avatar URL.
+    """
+
+    _id = serializers.IntegerField(source='id', read_only=True)
+    firstName = serializers.CharField(source='first_name', read_only=True)
+    lastName = serializers.CharField(source='last_name', read_only=True)
+    profilePicture = serializers.CharField(source='profile_picture', read_only=True)
+    displayName = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ['id', '_id', 'firstName', 'lastName', 'displayName', 'profilePicture']
+        read_only_fields = fields
+
+    def get_displayName(self, obj):
+        full = f"{obj.first_name or ''} {obj.last_name or ''}".strip()
+        return full or 'Ecodeed member'
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
@@ -87,8 +125,9 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         email (str): User's email address (required).
         first_name (str): User's first name (required).
         last_name (str): User's last name (required).
-        user_type (str): Type/role of the user (optional, defaults to READER).
         password (str): User's password, minimum 8 characters (write-only).
+
+    New accounts are always READER; a requested user_type is ignored.
         confirm_password (str): Password confirmation (write-only).
 
     Raises:
@@ -100,7 +139,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['email', 'first_name', 'last_name', 'user_type',
+        fields = ['email', 'first_name', 'last_name',
                 'password', 'confirm_password']
 
     def validate(self, data):
@@ -134,7 +173,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             email=validated_data['email'],
             first_name=validated_data['first_name'],
             last_name=validated_data['last_name'],
-            user_type=validated_data.get('user_type', User.UserType.READER),
+            user_type=User.UserType.READER,
             password=validated_data['password']
         )
         return user

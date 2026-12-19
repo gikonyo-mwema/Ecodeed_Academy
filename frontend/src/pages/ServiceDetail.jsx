@@ -28,6 +28,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import DOMPurify from 'dompurify';
+import { Helmet } from 'react-helmet-async';
 import { apiFetch } from '../utils/api';
 import CallToAction from '../components/CallToAction';
 import {
@@ -183,7 +184,9 @@ const ServiceDetail = () => {
   }
 
   const descHtml = DOMPurify.sanitize(service.description || service.fullDescription || '');
-  const steps = Array.isArray(service.processSteps) ? service.processSteps.map((s, i) => ({
+  const rawSteps = service.processSteps || service.process;
+  const projectTypes = (service.projectTypes || service.project_types || []).filter(Boolean);
+  const steps = Array.isArray(rawSteps) ? rawSteps.map((s, i) => ({
     title: s.title || s.step,
     description: s.description,
     order: s.order ?? i + 1
@@ -201,6 +204,10 @@ const ServiceDetail = () => {
 
   return (
     <main className="min-h-screen bg-gray-50 dark:bg-gray-900">
+      <Helmet>
+        <title>{`${service.metaTitle || service.title} | Ecodeed`}</title>
+        <meta name="description" content={service.metaDescription || service.shortDescription || ''} />
+      </Helmet>
       <SectionNav sections={sections} />
       
       {/* Hero Section */}
@@ -285,11 +292,23 @@ const ServiceDetail = () => {
                   [&>div>strong]:text-gray-900 [&>div>strong]:dark:text-white
                   [&>div>em]:text-gray-700 [&>div>em]:dark:text-gray-300
                   ">
-                  <div 
-                    className="text-gray-700 dark:text-gray-300" 
-                    dangerouslySetInnerHTML={{ __html: descHtml }} 
+                  <div
+                    className="text-gray-700 dark:text-gray-300"
+                    dangerouslySetInnerHTML={{ __html: descHtml }}
                   />
                 </div>
+                {projectTypes.length > 0 && (
+                  <div className="mt-6 flex flex-wrap gap-2" aria-label="Project types">
+                    {projectTypes.map((type) => (
+                      <span
+                        key={type}
+                        className="px-3 py-1 rounded-full text-sm bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+                      >
+                        {type}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </section>

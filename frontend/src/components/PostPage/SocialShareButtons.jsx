@@ -1,15 +1,19 @@
 /**
  * SocialShareButtons — Functional social sharing + copy-link.
  *
- * Each button opens the platform's share intent URL.
- * Includes a "copied!" tooltip on the copy-link button.
+ * Each button opens the platform's share intent URL for the post's clean
+ * URL (never the address bar, which can carry #heading anchors or query
+ * strings). On devices with a native share sheet (most phones), a Share
+ * button opens it.
  *
  * @component
  */
 import { useState, useCallback } from 'react';
 import { Tooltip } from 'flowbite-react';
 import { FiCopy, FiCheck } from 'react-icons/fi';
-import { FaTwitter, FaFacebook, FaPinterest, FaLinkedin, FaWhatsapp } from 'react-icons/fa';
+import { FiShare2 } from 'react-icons/fi';
+import { FaFacebook, FaPinterest, FaLinkedin, FaWhatsapp } from 'react-icons/fa';
+import { FaXTwitter } from 'react-icons/fa6';
 
 function shareUrl(platform, { url, title, description, image }) {
   const encodedUrl = encodeURIComponent(url);
@@ -17,7 +21,7 @@ function shareUrl(platform, { url, title, description, image }) {
   const encodedDesc = encodeURIComponent(description || '');
 
   const urls = {
-    twitter: `https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedTitle}`,
+    x: `https://x.com/intent/post?url=${encodedUrl}&text=${encodedTitle}`,
     facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`,
     linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`,
     pinterest: `https://pinterest.com/pin/create/button/?url=${encodedUrl}&description=${encodedTitle}&media=${encodeURIComponent(image || '')}`,
@@ -48,7 +52,9 @@ function ShareButton({ platform, icon: Icon, label, hoverColor, url, title, desc
 
 export default function SocialShareButtons({ post }) {
   const [copied, setCopied] = useState(false);
-  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const currentUrl = post?.slug ? `${origin}/post/${post.slug}` : '';
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const title = post?.title || '';
   const description = post?.excerpt || post?.meta_description || '';
   const image = post?.og_image || post?.image || '';
@@ -73,8 +79,26 @@ export default function SocialShareButtons({ post }) {
 
   const shareProps = { url: currentUrl, title, description, image };
 
+  const handleNativeShare = useCallback(async () => {
+    try {
+      await navigator.share({ title, text: description, url: currentUrl });
+    } catch {
+      // Cancelled by the reader, or not allowed: nothing to do
+    }
+  }, [title, description, currentUrl]);
+
   return (
     <div className="flex items-center gap-1">
+      {canNativeShare && (
+        <button
+          type="button"
+          onClick={handleNativeShare}
+          className="p-2 rounded-full text-gray-500 dark:text-gray-400 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+          aria-label="Share"
+        >
+          <FiShare2 size={18} />
+        </button>
+      )}
       <Tooltip content={copied ? 'Copied!' : 'Copy link'}>
         <button
           onClick={handleCopy}
@@ -90,10 +114,10 @@ export default function SocialShareButtons({ post }) {
       </Tooltip>
 
       <ShareButton
-        platform="twitter"
-        icon={FaTwitter}
-        label="Twitter"
-        hoverColor="hover:text-sky-500"
+        platform="x"
+        icon={FaXTwitter}
+        label="X"
+        hoverColor="hover:text-gray-900 dark:hover:text-white"
         {...shareProps}
       />
       <ShareButton

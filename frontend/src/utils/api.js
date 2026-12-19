@@ -358,6 +358,11 @@ export const apiFetch = async (endpoint, options = {}) => {
       return null;
     }
     
+    // Callers downloading files (e.g. CSV exports) ask for the raw text
+    if (options.responseType === 'text') {
+      return response.text();
+    }
+
     // Check if response has content before parsing
     const contentType = response.headers.get('content-type');
     if (!contentType || !contentType.includes('application/json')) {

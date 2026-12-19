@@ -40,7 +40,9 @@ CourseSerializer provides both snake_case (DRF default) and camelCase aliases:
 
 from django.db import transaction
 from django.contrib.auth import get_user_model
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from .models import Course, Enrollment, Module, Lesson, Assignment, LiveSession, Resource
 
 User = get_user_model()
@@ -67,6 +69,16 @@ class InstructorSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'first_name', 'last_name', 'email', 'profile_picture', 'bio']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # The instructor block appears on public course pages; their email is
+        # only for staff and instructors (admin dashboards), not visitors.
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (user and user.is_authenticated and (user.is_staff or getattr(user, 'is_mentor', False))):
+            data.pop('email', None)
+        return data
 
 class AssignmentSerializer(serializers.ModelSerializer):
     """
@@ -236,6 +248,24 @@ class FullModuleSerializer(serializers.ModelSerializer):
         model = Module
         fields = ['id', 'title', 'description', 'order', 'lessons', 'assignments', 'live_sessions', 'resources']
 
+class PublicModuleSerializer(serializers.ModelSerializer):
+    """Module outline for visitors: lesson titles/durations only, no links."""
+    lessons = PublicLessonSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Module
+        fields = ['id', 'title', 'description', 'order', 'lessons']
+
+
+class EditConflict(APIException):
+    status_code = 409
+    default_detail = (
+        'This course was changed by someone else after you opened it. '
+        'Reload the editor to get the latest version before saving.'
+    )
+    default_code = 'edit_conflict'
+
+
 class CourseSerializer(serializers.ModelSerializer):
     """
     CourseSerializer — Complete course REST serialization.
@@ -287,7 +317,7 @@ class CourseSerializer(serializers.ModelSerializer):
     @serializer CourseSerializer
     @version 1.0.0
     """
-    modules = ModuleSerializer(many=True, read_only=True)
+    modules = serializers.SerializerMethodField()
     _id = serializers.IntegerField(source='id', read_only=True)
     instructor = InstructorSerializer(read_only=True)
     instructor_name = serializers.SerializerMethodField()
@@ -321,47 +351,112 @@ class CourseSerializer(serializers.ModelSerializer):
             return count
         return obj.enrollments.count()
 
+    def _can_view_protected(self, obj):
+        """
+        Video URLs, lesson bodies, Zoom links and resource files are paid
+        content.  Only the course instructor and staff see them through the
+        catalogue endpoints; students get them via /content/ and /weeks/,
+        which check enrollment and week locks.
+        """
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        return user.is_staff or user.is_superuser or obj.instructor_id == user.id
+
+    def get_modules(self, obj):
+        serializer_cls = ModuleSerializer if self._can_view_protected(obj) else PublicModuleSerializer
+        return serializer_cls(obj.modules.all(), many=True, context=self.context).data
+
     def get_curriculum(self, obj):
+        full = self._can_view_protected(obj)
+
+        def lesson_item(lesson):
+            item = {
+                "id": lesson.id,
+                "title": lesson.title,
+                "type": 'video' if lesson.video_url else 'reading',
+                "duration": lesson.duration or 0,
+                "is_free_preview": lesson.is_free_preview,
+                "order": lesson.order,
+            }
+            if full or lesson.is_free_preview:
+                item["video_url"] = lesson.video_url or ''
+                item["content"] = lesson.content or ''
+            return item
+
+        def live_session_item(ls):
+            item = {
+                "id": ls.id,
+                "title": ls.title,
+                "description": ls.description or '',
+                "date_time": ls.date_time.isoformat() if ls.date_time else '',
+            }
+            if full:
+                item["zoom_link"] = ls.zoom_link or ''
+                item["recording_url"] = ls.recording_url or ''
+            return item
+
+        def resource_item(r):
+            item = {
+                "id": r.id,
+                "title": r.title,
+                "description": r.description or '',
+                "resource_type": r.resource_type or 'link',
+            }
+            if full:
+                item["file_url"] = r.file_url or ''
+            return item
+
         return [
             {
                 "id": module.id,
                 "title": module.title,
-                "items": [
-                    {
-                        "id": lesson.id,
-                        "title": lesson.title,
-                        "video_url": lesson.video_url or '',
-                        "content": lesson.content or '',
-                        "duration": lesson.duration or 0,
-                        "is_free_preview": lesson.is_free_preview,
-                        "order": lesson.order,
-                    }
-                    for lesson in module.lessons.all()
-                ],
-                "live_sessions": [
-                    {
-                        "id": ls.id,
-                        "title": ls.title,
-                        "description": ls.description or '',
-                        "date_time": ls.date_time.isoformat() if ls.date_time else '',
-                        "zoom_link": ls.zoom_link or '',
-                        "recording_url": ls.recording_url or '',
-                    }
-                    for ls in module.live_sessions.all()
-                ],
-                "resources": [
-                    {
-                        "id": r.id,
-                        "title": r.title,
-                        "description": r.description or '',
-                        "file_url": r.file_url or '',
-                        "resource_type": r.resource_type or 'link',
-                    }
-                    for r in module.resources.all()
-                ],
+                "items": [lesson_item(lesson) for lesson in module.lessons.all()],
+                "live_sessions": [live_session_item(ls) for ls in module.live_sessions.all()],
+                "resources": [resource_item(r) for r in module.resources.all()],
             }
             for module in obj.modules.all()
         ]
+
+
+class CourseListSerializer(serializers.ModelSerializer):
+    """
+    Lightweight course card for the public catalogue and enrollment lists.
+    No curriculum: counts come from queryset annotations (see
+    courses.views.annotate_course_counts) so one query serves the whole page.
+    """
+    _id = serializers.IntegerField(source='id', read_only=True)
+    instructor = InstructorSerializer(read_only=True)
+    instructor_name = serializers.SerializerMethodField()
+    enrollment_count = serializers.SerializerMethodField()
+    module_count = serializers.SerializerMethodField()
+    lesson_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Course
+        fields = [
+            'id', '_id', 'title', 'slug', 'short_description', 'full_description',
+            'image', 'icon_name', 'price', 'category', 'is_free', 'is_popular',
+            'status', 'has_certificate', 'pacing_type', 'features', 'level',
+            'instructor', 'instructor_name', 'enrollment_count',
+            'module_count', 'lesson_count', 'created_at', 'updated_at',
+        ]
+
+    get_instructor_name = CourseSerializer.get_instructor_name
+
+    def get_enrollment_count(self, obj):
+        count = getattr(obj, '_enrollment_count', None)
+        return count if count is not None else obj.enrollments.count()
+
+    def get_module_count(self, obj):
+        count = getattr(obj, '_module_count', None)
+        return count if count is not None else obj.modules.count()
+
+    def get_lesson_count(self, obj):
+        count = getattr(obj, '_lesson_count', None)
+        return count if count is not None else Lesson.objects.filter(module__course=obj).count()
+
 
 class CourseContentSerializer(CourseSerializer):
     modules = FullModuleSerializer(many=True, read_only=True)
@@ -370,6 +465,11 @@ class CourseContentSerializer(CourseSerializer):
         fields = CourseSerializer.Meta.fields
 
     # get_curriculum() is inherited from CourseSerializer — no need to duplicate.
+
+    def _can_view_protected(self, obj):
+        # Only used behind enrollment/ownership checks (content, preview,
+        # create/update responses), so the full curriculum is always returned.
+        return True
 
     @transaction.atomic
     def create(self, validated_data):
@@ -443,6 +543,15 @@ class CourseContentSerializer(CourseSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        # Reject saves based on a stale copy (admin and instructor editing the
+        # same course, or an old autosaved draft) instead of silently
+        # deleting the other person's lessons.
+        expected = self.initial_data.get('expected_updated_at')
+        if expected:
+            expected_dt = parse_datetime(str(expected))
+            if expected_dt and abs((instance.updated_at - expected_dt).total_seconds()) > 0.001:
+                raise EditConflict()
+
         # Update standard fields
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -456,9 +565,26 @@ class CourseContentSerializer(CourseSerializer):
             existing_module_ids = [m.id for m in instance.modules.all()]
             incoming_module_ids = [m.get('id') for m in curriculum_data if m.get('id')]
             
-            # 2. Delete modules that are not in the incoming data
+            # 2. Modules that are not in the incoming data are deleted at the
+            #    end, after any lessons moved out of them have been re-parented
+            #    (deleting first would cascade away those lessons and every
+            #    student's completion record for them).
             modules_to_delete = set(existing_module_ids) - set(incoming_module_ids)
-            Module.objects.filter(id__in=modules_to_delete).delete()
+
+            # Lessons are matched course-wide so a lesson dragged to another
+            # module keeps its ID (and student progress).
+            course_lesson_ids = set(
+                Lesson.objects.filter(module__course=instance).values_list('id', flat=True)
+            )
+            incoming_course_lesson_ids = {
+                item.get('id')
+                for m in curriculum_data
+                for item in m.get('items', [])
+                if isinstance(item, dict) and item.get('id')
+            }
+            Lesson.objects.filter(
+                id__in=course_lesson_ids - incoming_course_lesson_ids
+            ).delete()
 
             for module_idx, module_data in enumerate(curriculum_data):
                 module_id = module_data.get('id')
@@ -491,14 +617,6 @@ class CourseContentSerializer(CourseSerializer):
                     else:
                         normalized_items.append(item) # Existing item or new item object
                 
-                # Get existing lesson IDs
-                existing_lesson_ids = [l.id for l in module.lessons.all()]
-                incoming_lesson_ids = [l.get('id') for l in normalized_items if l.get('id')]
-                
-                # Delete removed lessons
-                lessons_to_delete = set(existing_lesson_ids) - set(incoming_lesson_ids)
-                Lesson.objects.filter(id__in=lessons_to_delete).delete()
-                
                 for lesson_idx, lesson_data in enumerate(normalized_items):
                     lesson_id = lesson_data.get('id')
                     lesson_title = lesson_data.get('title')
@@ -515,8 +633,9 @@ class CourseContentSerializer(CourseSerializer):
                         'is_free_preview': bool(lesson_data.get('is_free_preview', False)),
                     }
 
-                    if lesson_id and lesson_id in existing_lesson_ids:
+                    if lesson_id and lesson_id in course_lesson_ids:
                         lesson = Lesson.objects.get(id=lesson_id)
+                        lesson.module = module
                         for attr, val in lesson_kwargs.items():
                             setattr(lesson, attr, val)
                         lesson.save()
@@ -573,18 +692,20 @@ class CourseContentSerializer(CourseSerializer):
                         Resource.objects.create(module=module, **r_kwargs)
 
         # Refresh from DB so the response serializer has up-to-date data
+            Module.objects.filter(id__in=modules_to_delete).delete()
+
         instance.refresh_from_db()
         return instance
 
 class EnrollmentSerializer(serializers.ModelSerializer):
-    course_details = CourseSerializer(source='course', read_only=True)
+    course_details = CourseListSerializer(source='course', read_only=True)
     student_email = serializers.CharField(source='user.email', read_only=True)
     progress = serializers.SerializerMethodField()
 
     class Meta:
         model = Enrollment
         fields = ['id', 'user', 'course', 'course_details', 'student_email', 'enrolled_at', 'status', 'progress']
-        read_only_fields = ['user', 'enrolled_at']
+        read_only_fields = ['user', 'enrolled_at', 'status']
 
     def get_progress(self, obj):
         """Build progress dict from queryset annotations + prefetched
@@ -606,7 +727,14 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             }
 
         # Fallback: instance loaded outside the annotated queryset
-        return obj.progress or {}
+        completed_ids = list(obj.completed_lessons.values_list('lesson_id', flat=True))
+        total = Lesson.objects.filter(module__course_id=obj.course_id).count()
+        return {
+            'completed_count': len(completed_ids),
+            'total_count': total,
+            'completed_lessons': completed_ids,
+            'percentage': round(len(completed_ids) / total * 100, 1) if total else 0,
+        }
 
 
 # ──────────── Detail serializers for dashboard CRUD ────────────

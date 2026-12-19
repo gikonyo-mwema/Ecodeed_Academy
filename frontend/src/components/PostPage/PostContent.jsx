@@ -13,6 +13,7 @@
  */
 import { useMemo } from 'react';
 import DOMPurify from 'dompurify';
+import { assignHeadingIds, POST_PURIFY_CONFIG } from '../../utils/headings';
 import hljs from 'highlight.js/lib/core';
 
 // Register only languages you expect in blog posts (keeps bundle small)
@@ -35,26 +36,6 @@ hljs.registerLanguage('sql', sql);
 
 // Import a highlight.js theme — using github-dark which works well in both modes
 import 'highlight.js/styles/github-dark.css';
-
-// ---------------------------------------------------------------------------
-// Configure DOMPurify: allow safe tags the editor produces
-// ---------------------------------------------------------------------------
-const PURIFY_CONFIG = {
-  ALLOWED_TAGS: [
-    'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'div', 'em', 'figcaption',
-    'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'iframe', 'img',
-    'li', 'ol', 'p', 'pre', 's', 'span', 'strong', 'sub', 'sup', 'table',
-    'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul', 'video', 'source',
-  ],
-  ALLOWED_ATTR: [
-    'href', 'title', 'target', 'rel', 'src', 'alt', 'width', 'height',
-    'class', 'style', 'id', 'loading', 'decoding', 'data-cloudinary-id',
-    'frameborder', 'allowfullscreen', 'allow', 'controls', 'type',
-    'colspan', 'rowspan',
-  ],
-  ALLOW_DATA_ATTR: false,
-  ADD_ATTR: ['target'], // allow target="_blank"
-};
 
 // ---------------------------------------------------------------------------
 // Post-sanitization HTML transforms
@@ -81,13 +62,9 @@ function enhanceHtml(html) {
     }
   });
 
-  // --- 2. Add IDs to headings for TOC linking ---
-  let headingCounter = 0;
+  // --- 2. Add IDs to headings for TOC linking (same ids as TableOfContents) ---
+  assignHeadingIds(doc.body);
   doc.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
-    if (!h.id) {
-      h.id = `heading-${headingCounter++}`;
-    }
-    // Add a subtle anchor link indicator
     h.classList.add('scroll-mt-20'); // offset for fixed header
   });
 
@@ -140,7 +117,7 @@ function enhanceHtml(html) {
 export default function PostContent({ html, className = '' }) {
   const sanitizedHtml = useMemo(() => {
     if (!html) return '';
-    const clean = DOMPurify.sanitize(html, PURIFY_CONFIG);
+    const clean = DOMPurify.sanitize(html, POST_PURIFY_CONFIG);
     return enhanceHtml(clean);
   }, [html]);
 

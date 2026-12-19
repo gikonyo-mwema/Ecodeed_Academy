@@ -33,10 +33,11 @@
 
 import { Alert, Button, Label, Spinner, TextInput } from "flowbite-react";
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { signIn, clearError } from "../redux/user/userSlice";
 import OAuth from "../components/OAuth";
+import { getPostAuthRedirect, withRedirect } from "../utils/redirect";
 
 /**
  * SignIn Component
@@ -50,12 +51,15 @@ export default function SignIn() {
   const { loading, error: errorMessage, currentUser } = useSelector((state) => state.user);
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Return to the page that sent the user here (e.g. a course they were enrolling in)
+  const redirectTo = getPostAuthRedirect(location);
 
   useEffect(() => {
     if (currentUser) {
-      navigate("/");
+      navigate(redirectTo, { replace: true });
     }
-  }, [currentUser, navigate]);
+  }, [currentUser, navigate, redirectTo]);
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -88,7 +92,7 @@ export default function SignIn() {
     try {
       const resultAction = await dispatch(signIn({ email, password }));
       if (signIn.fulfilled.match(resultAction)) {
-        navigate("/");
+        navigate(redirectTo, { replace: true });
       }
     } catch {
       // Handled by Redux error state
@@ -211,7 +215,7 @@ export default function SignIn() {
           <div className="text-sm mt-6 text-center text-gray-600 dark:text-gray-300">
             New to Ecodeed?{" "}
             <Link
-              to="/sign-up"
+              to={withRedirect("/sign-up", location)}
               className="text-brand-green hover:text-brand-green/80 font-medium"
             >
               Create an account

@@ -55,7 +55,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from .models import Service, AboutUs
-from .serializers import ServiceSerializer, AboutUsSerializer
+from .serializers import AboutUsSerializer, ServiceListSerializer, ServiceSerializer
 from users.permissions import IsAdminOrReadOnly
 
 class ServiceViewSet(viewsets.ModelViewSet):
@@ -97,18 +97,27 @@ class ServiceViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """Filter services by publication status.
         
-        Default behavior: Return all published services for public access.
-        Admins see all services including unpublished drafts.
-        
-        Query params:
+        Visitors and non-staff users only ever see published services.
+        Admins see drafts too, and can narrow with:
           ?isPublished=true  - Only published services
-          ?isPublished=false - Only unpublished (admin only visible)
+          ?isPublished=false - Only unpublished drafts
         """
         queryset = super().get_queryset()
+        user = self.request.user
+        if not (user.is_authenticated and user.is_staff):
+            return queryset.filter(is_published=True)
         is_published = self.request.query_params.get('isPublished')
-        if is_published == 'true':
-            queryset = queryset.filter(is_published=True)
+        if is_published in ('true', 'false'):
+            queryset = queryset.filter(is_published=is_published == 'true')
         return queryset
+
+    def get_serializer_class(self):
+        """Visitors get slim cards on the list; admins keep full rows (the
+        dashboard's edit form reads from the list)."""
+        user = self.request.user
+        if self.action == 'list' and not (user.is_authenticated and user.is_staff):
+            return ServiceListSerializer
+        return super().get_serializer_class()
 
     @action(detail=False, methods=['get'], url_path='slug/(?P<slug>[^/.]+)')
     def by_slug(self, request, slug=None):
@@ -126,7 +135,7 @@ class ServiceViewSet(viewsets.ModelViewSet):
         
         @action GET
         """
-        service = get_object_or_404(self.queryset, slug=slug)
+        service = get_object_or_404(self.get_queryset(), slug=slug)
         serializer = self.get_serializer(service)
         return Response(serializer.data)
 

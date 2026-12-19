@@ -76,25 +76,34 @@ export default function DashLeads() {
     }
   };
 
-  const exportCsv = () => {
-    const headers = ['Email', 'Phone', 'Course', 'Status', 'Marketing consent', 'Created'];
-    const rows = filteredLeads.map((lead) => [
-      lead.email,
-      lead.phone,
-      lead.course_title,
-      STATUS_LABELS[lead.conversion_status] || lead.conversion_status,
-      lead.marketing_consent ? 'Yes' : 'No',
-      new Date(lead.created_at).toLocaleString(),
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'ecodeed-leads.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+  // Server-side export: every lead matching the current search/status, not just this page.
+  const exportCsv = async () => {
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'all') params.set('conversion_status', statusFilter);
+      const csv = await apiFetch(`/api/v1/leads/export/?${params.toString()}`, { responseType: 'text' });
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'ecodeed-leads.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to export leads.');
+    }
+  };
+
+  // A new search or filter always starts from page 1 (page 3 may not exist for it).
+  const handleSearchChange = (event) => {
+    setSearch(event.target.value);
+    setPage(1);
+  };
+  const handleStatusChange = (event) => {
+    setStatusFilter(event.target.value);
+    setPage(1);
   };
 
   return (
@@ -107,7 +116,7 @@ export default function DashLeads() {
         </div>
         <div className="flex gap-2">
           <button type="button" onClick={() => fetchLeads(page)} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"><HiRefresh /> Refresh</button>
-          <button type="button" onClick={exportCsv} disabled={!filteredLeads.length} className="inline-flex items-center gap-2 rounded-lg bg-brand-green px-3 py-2 text-sm font-semibold text-white hover:bg-brand-blue disabled:cursor-not-allowed disabled:opacity-50"><HiDownload /> Export CSV</button>
+          <button type="button" onClick={exportCsv} disabled={!pageInfo.count} className="inline-flex items-center gap-2 rounded-lg bg-brand-green px-3 py-2 text-sm font-semibold text-white hover:bg-brand-blue disabled:cursor-not-allowed disabled:opacity-50"><HiDownload /> Export CSV</button>
         </div>
       </div>
 
@@ -119,8 +128,8 @@ export default function DashLeads() {
 
       <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
         <div className="flex flex-col gap-3 md:flex-row">
-          <div className="relative flex-1"><HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search email, phone, or course" className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pl-10 pr-3 text-sm outline-none focus:border-brand-green focus:ring-2 focus:ring-brand-green/20 dark:border-gray-600 dark:bg-gray-700 dark:text-white" /></div>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"><option value="all">All statuses</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <div className="relative flex-1"><HiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={search} onChange={handleSearchChange} placeholder="Search email, phone, or course" className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pl-10 pr-3 text-sm outline-none focus:border-brand-green focus:ring-2 focus:ring-brand-green/20 dark:border-gray-600 dark:bg-gray-700 dark:text-white" /></div>
+          <select value={statusFilter} onChange={handleStatusChange} className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"><option value="all">All statuses</option>{Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
         </div>
       </div>
 

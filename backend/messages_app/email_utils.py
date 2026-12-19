@@ -10,7 +10,7 @@ Usage:
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 from django.conf import settings
 
 import sib_api_v3_sdk
@@ -170,14 +170,30 @@ def send_bulk_email(
     return {'sent': sent, 'failed': failed}
 
 
+def _brevo_contact(recipient: Dict) -> Dict:
+    """Brevo contact dict; Brevo rejects an empty name, so omit it."""
+    contact = {'email': recipient['email']}
+    if recipient.get('name'):
+        contact['name'] = recipient['name']
+    return contact
+
+
 def send_bulk_email_tracked(
     recipients: List[Dict],
     subject: str,
     html_content: str,
     text_content: str = '',
+    on_batch: Optional[Callable[[Dict], None]] = None,
 ) -> Dict:
     """
     Like send_bulk_email but returns per-batch detail for delivery logging.
+
+    Recipients that carry a 'params' dict are sent as individual Brevo
+    message versions, so html_content can use {{ params.<key> }}.
+
+    on_batch, if given, is called with each batch result as soon as that
+    batch is sent, so callers can record progress before a later batch
+    fails or the worker dies. A network error fails only its own batch.
 
     Returns:
         Dict with keys:
@@ -208,29 +224,43 @@ def send_bulk_email_tracked(
     for i in range(0, len(recipients), BATCH_SIZE):
         batch = recipients[i:i + BATCH_SIZE]
         batch_emails = [r['email'] for r in batch]
-        bcc_list = [
-            {'email': r['email'], 'name': r.get('name', '')}
-            for r in batch
-        ]
+
+        if any('params' in r for r in batch):
+            # One message version per recipient so each gets their own
+            # params (e.g. a personal unsubscribe link) and sees only
+            # their own address.
+            recipients_kwargs = {'message_versions': [
+                sib_api_v3_sdk.SendSmtpEmailMessageVersions(
+                    to=[_brevo_contact(r)], params=r.get('params') or {},
+                )
+                for r in batch
+            ]}
+        else:
+            recipients_kwargs = {
+                'to': [{'email': sender['email'], 'name': sender['name']}],
+                'bcc': [_brevo_contact(r) for r in batch],
+            }
 
         send_smtp_email = sib_api_v3_sdk.SendSmtpEmail(
             sender=sender,
-            to=[{'email': sender['email'], 'name': sender['name']}],
-            bcc=bcc_list,
             subject=subject,
             html_content=html_content,
             text_content=text_content or None,
+            **recipients_kwargs,
         )
 
         try:
             api_instance.send_transac_email(send_smtp_email)
             sent += len(batch)
-            batches.append({'emails': batch_emails, 'success': True, 'error': ''})
+            batch_result = {'emails': batch_emails, 'success': True, 'error': ''}
             logger.info('Bulk email batch sent: %d recipients', len(batch))
-        except ApiException as exc:
+        except Exception as exc:  # ApiException, or a network error (timeout, reset)
             failed += len(batch)
-            batches.append({'emails': batch_emails, 'success': False, 'error': str(exc)[:500]})
+            batch_result = {'emails': batch_emails, 'success': False, 'error': str(exc)[:500]}
             logger.error('Brevo bulk email batch failed: %s', exc)
+        batches.append(batch_result)
+        if on_batch:
+            on_batch(batch_result)
 
     return {'sent': sent, 'failed': failed, 'batches': batches}
 

@@ -3,7 +3,7 @@
  * 
  * Manages all user authentication and profile state including:
  * - User authentication (sign up, sign in, sign out)
- * - Social auth (Google, Facebook, Twitter)
+ * - Social auth (Google)
  * - Profile updates and management
  * - User session persistence
  * - Loading and error states
@@ -33,8 +33,6 @@
  * signUp:         Register new user (POST /api/v1/auth/register/)
  * signIn:         Login with email/password (POST /api/v1/auth/login/)
  * googleSignIn:   Sign in via Google OAuth (POST /api/v1/auth/google/)
- * facebookSignIn: Sign in via Facebook OAuth (POST /api/v1/auth/facebook/)
- * twitterComplete: Complete Twitter OAuth flow (POST /api/v1/auth/twitter/complete/)
  * updateUser:     Update profile info (PUT /api/v1/auth/profile/update/)
  * deleteUser:     Delete user account (DELETE /api/v1/auth/users/delete/{id})
  * signOut:        Logout user (POST /api/v1/auth/logout/)
@@ -46,7 +44,6 @@
  * 
  * clearError:       Clear error message from state
  * setCurrentUser:   Manually set current user object
- * socialAuthSuccess: Handle successful social auth callback (postMessage flow)
  * 
  * @module UserSlice
  * @version 2.0.0
@@ -189,72 +186,14 @@ export const signIn = createAsyncThunk(
  * @throws {string} - Token validation error or network failure
  * 
  * @example
- * const googleResponse = await window.google.accounts.id.getCurrentAccount();
- * dispatch(googleSignIn({ id_token: googleResponse.credential }))
+ * const idToken = await firebaseUser.getIdToken();
+ * dispatch(googleSignIn({ id_token: idToken }))
  */
 export const googleSignIn = createAsyncThunk(
   'user/googleSignin',
   async (userData, { rejectWithValue }) => {
     try {
       const response = await apiFetch('/api/v1/auth/google/', {
-        method: 'POST',
-        body: JSON.stringify(userData),
-      });
-      return response;
-    } catch (error) {
-      return rejectWithValue(handleApiError(error));
-    }
-  }
-);
-
-/**
- * Facebook Sign In - OAuth 2.0 authentication via Facebook
- * 
- * @async
- * @type {AsyncThunk}
- * @param {Object} userData - Facebook OAuth data
- * @param {string} userData.access_token - Facebook access token from SDK
- * @returns {Promise<Object>} - {user, token, refresh_token}
- * @throws {string} - Token invalid or network error
- * 
- * @example
- * FB.login((response) => {
- *   dispatch(facebookSignIn({ access_token: response.authResponse.accessToken }))
- * })
- */
-export const facebookSignIn = createAsyncThunk(
-  'user/facebookSignin',
-  async (userData, { rejectWithValue }) => {
-    try {
-      const response = await apiFetch('/api/v1/auth/facebook/', {
-        method: 'POST',
-        body: JSON.stringify(userData),
-      });
-      return response;
-    } catch (error) {
-      return rejectWithValue(handleApiError(error));
-    }
-  }
-);
-
-/**
- * Twitter Sign In Complete - Finalize Twitter OAuth 3-legged flow
- * 
- * @async
- * @type {AsyncThunk}
- * @param {Object} userData - OAuth verification data from Twitter callback
- * @param {string} userData.oauth_token - Request token from Twitter
- * @param {string} userData.oauth_verifier - Verifier from user approval
- * @returns {Promise<Object>} - {user, token, refresh_token}
- * @throws {string} - OAuth verification failed or network error
- * 
- * @note Twitter OAuth uses 3-legged flow; this completes the process
- */
-export const twitterComplete = createAsyncThunk(
-  'user/twitterComplete',
-  async (userData, { rejectWithValue }) => {
-    try {
-      const response = await apiFetch('/api/v1/auth/twitter/complete/', {
         method: 'POST',
         body: JSON.stringify(userData),
       });
@@ -306,25 +245,24 @@ export const updateUser = createAsyncThunk(
 );
 
 /**
- * Delete User - Permanently delete user account and all data
- * 
+ * Delete User - Permanently delete the signed-in user's own account
+ *
  * @async
  * @type {AsyncThunk}
- * @param {string|number} userId - User ID to delete
- * @returns {Promise<string|number>} - Deleted user ID
- * @throws {string} - Permission denied or user not found
- * 
- * @warning This action is irreversible! All user data, enrollments, and posts are deleted
- * @note Only admin can delete other users; users can delete their own accounts
+ * @returns {Promise<null>}
+ * @throws {string} - e.g. admins can't delete their own account
+ *
+ * @warning Irreversible. Enrollments are removed; posts and comments are kept
+ * @note Admins remove other users from the Users tab, not with this thunk
  */
 export const deleteUser = createAsyncThunk(
   'user/delete',
-  async (userId, { rejectWithValue }) => {
+  async (_, { rejectWithValue }) => {
     try {
-      await apiFetch(`/api/v1/auth/users/delete/${userId}`, {
+      await apiFetch('/api/v1/auth/profile/', {
         method: 'DELETE',
       });
-      return userId;
+      return null;
     } catch (error) {
       return rejectWithValue(handleApiError(error));
     }
@@ -403,7 +341,7 @@ export const refreshUser = createAsyncThunk(
  * ═══════════════════════════════════════════════════════════════════════════════════
  * 
  * This slice manages user authentication state and provides reducers for:
- * - Synchronous actions (clearError, setCurrentUser, socialAuthSuccess)
+ * - Synchronous actions (clearError, setCurrentUser)
  * - Asynchronous thunk handlers (pending, fulfilled, rejected states)
  * 
  * All mutations follow Redux immutability patterns using RTK's Immer integration
@@ -430,31 +368,6 @@ const userSlice = createSlice({
     setCurrentUser: (state, action) => {
       if (validateUser(action.payload)) {
         state.currentUser = action.payload;
-      }
-    },
-    
-    /**
-     * Handle successful social authentication from postMessage callback
-     * Twitter OAuth uses popup window that communicates via postMessage
-     * This reducer handles the response from that popup
-     * 
-     * @param {Object} action.payload - Data from postMessage event
-     * @param {Object} action.payload.user - User object from backend
-     * @param {string} action.payload.token - JWT access token
-     */
-    socialAuthSuccess: (state, action) => {
-      const userData = action.payload.user || action.payload;
-      const token = action.payload.token || action.payload.access || action.payload.key;
-      const refreshToken = action.payload.refresh || action.payload.refresh_token;
-      if (validateUser(userData)) {
-        state.loading = false;
-        state.currentUser = fixProfileUrl(userData);
-        state.token = token;
-        state.error = null;
-        try {
-          if (token) localStorage.setItem('token', token);
-          if (refreshToken) localStorage.setItem('refresh_token', refreshToken);
-        } catch { void 0; }
       }
     },
   },
@@ -527,6 +440,10 @@ const userSlice = createSlice({
         if (token) {
           localStorage.setItem('token', token);
         }
+        // Needed for silent access-token refresh in utils/api.js
+        if (action.payload.refresh) {
+          localStorage.setItem('refresh_token', action.payload.refresh);
+        }
       })
       .addCase(signUp.rejected, rejectedState)
 
@@ -546,6 +463,10 @@ const userSlice = createSlice({
         
         if (token) {
           localStorage.setItem('token', token);
+        }
+        // Needed for silent access-token refresh in utils/api.js
+        if (action.payload.refresh) {
+          localStorage.setItem('refresh_token', action.payload.refresh);
         }
       })
       .addCase(signIn.rejected, rejectedState)
@@ -567,48 +488,14 @@ const userSlice = createSlice({
         if (token) {
           localStorage.setItem('token', token);
         }
+        // Needed for silent access-token refresh in utils/api.js
+        if (action.payload.refresh) {
+          localStorage.setItem('refresh_token', action.payload.refresh);
+        }
       })
       .addCase(googleSignIn.rejected, rejectedState)
 
-      // Facebook Sign In
-      .addCase(facebookSignIn.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(facebookSignIn.fulfilled, (state, action) => {
-        const userData = action.payload.user || action.payload;
-        const token = action.payload.token || action.payload.access || action.payload.key;
-        
-        state.loading = false;
-        state.currentUser = fixProfileUrl(userData);
-        state.token = token;
-        state.error = null;
-        
-        if (token) {
-          localStorage.setItem('token', token);
-        }
-      })
-      .addCase(facebookSignIn.rejected, rejectedState)
 
-      // Twitter Sign In Complete
-      .addCase(twitterComplete.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(twitterComplete.fulfilled, (state, action) => {
-        const userData = action.payload.user || action.payload;
-        const token = action.payload.token || action.payload.access || action.payload.key;
-        
-        state.loading = false;
-        state.currentUser = fixProfileUrl(userData);
-        state.token = token;
-        state.error = null;
-        
-        if (token) {
-          localStorage.setItem('token', token);
-        }
-      })
-      .addCase(twitterComplete.rejected, rejectedState)
 
       // Update User
       .addCase(updateUser.pending, pendingState)
@@ -672,5 +559,5 @@ const userSlice = createSlice({
  * Synchronous action creators from reducers
  * Import these for manual state updates
  */
-export const { clearError, setCurrentUser, socialAuthSuccess } = userSlice.actions;
+export const { clearError, setCurrentUser } = userSlice.actions;
 export default userSlice.reducer;

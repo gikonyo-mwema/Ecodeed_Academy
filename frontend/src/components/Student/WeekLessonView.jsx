@@ -55,6 +55,7 @@ export default function WeekLessonView({
   const [currentLesson, setCurrentLesson] = useState(null);
   const [completedSet, setCompletedSet] = useState(new Set());
   const [markingComplete, setMarkingComplete] = useState(false);
+  const [completeError, setCompleteError] = useState(null);
 
   const playerUrl = useMemo(
     () => getPlayableVideoUrl(currentLesson?.video_url),
@@ -118,6 +119,7 @@ export default function WeekLessonView({
     if (!currentLesson) return;
     try {
       setMarkingComplete(true);
+      setCompleteError(null);
       // Persist to backend FIRST so unlock logic has correct data
       if (enrollmentId) {
         await apiFetch(`/api/v1/enrollments/${enrollmentId}/complete-lesson/`, {
@@ -142,10 +144,10 @@ export default function WeekLessonView({
         goNext();
       }
     } catch (err) {
+      // Do not pretend it saved: a lesson ticked only in the browser is lost
+      // on reload and never unlocks the next week.
       console.error('Error marking lesson complete:', err);
-      // Still update local state so UI responds
-      const newCompleted = new Set([...completedSet, currentLesson.id]);
-      setCompletedSet(newCompleted);
+      setCompleteError(err.message || 'Could not save your progress. Please try again.');
     } finally {
       setMarkingComplete(false);
     }
@@ -289,6 +291,11 @@ export default function WeekLessonView({
               )}
               Mark as Complete
             </button>
+          )}
+          {completeError && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {completeError}
+            </p>
           )}
 
           <button

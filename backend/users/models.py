@@ -27,9 +27,9 @@ USER ROLES & PERMISSIONS
 ═══════════════════════════════════════════════════════════════════════════════
 
 Fields that determine user role:
-  - is_superuser: Full admin access to entire platform
-  - is_staff: Access to Django admin interface
-  - is_admin: Platform admin (manages users, courses, content)
+  - is_superuser: Site owner; can't be changed from the dashboard
+  - is_staff: Platform admin (the only flag that grants admin access)
+  - is_admin: Alias for is_staff
   - is_instructor: Can create and teach courses
   - has_enrollments: Student flag (enrolled in at least one course)
 
@@ -349,12 +349,12 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     @property
     def is_admin(self):
         """
-        Check if the user is an admin.
-        
-        Returns:
-            bool: True if user_type is ADMIN, False otherwise.
+        Platform admin check. The single source of truth is ``is_staff``
+        (the same flag DRF's IsAdminUser checks); ``user_type == ADMIN`` is
+        only a label kept in sync by UserViewSet.updateRole and never grants
+        access on its own.
         """
-        return self.user_type == self.UserType.ADMIN
+        return self.is_staff
 
     @property
     def is_reader(self):

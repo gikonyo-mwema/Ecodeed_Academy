@@ -11,28 +11,46 @@ SERIALIZER HIERARCHY
 ═══════════════════════════════════════════════════════════════════════════════
 
 CommentSerializer (Main - Blog)
-  ├─ UserSerializer (Nested author)
+  ├─ PublicUserSerializer (Nested author)
   └─ ReplySerializer (Nested replies, one level deep)
-      └─ UserSerializer (Nested reply author)
+      └─ PublicUserSerializer (Nested reply author)
 
 LessonCommentSerializer (Lesson Comments)
-  └─ UserSerializer (Nested author)
+  └─ PublicUserSerializer (Nested author)
 
 ═══════════════════════════════════════════════════════════════════════════════
 """
 
 from rest_framework import serializers
 
-from users.serializers import UserSerializer
+from users.serializers import PublicUserSerializer
 from .lesson_models import LessonComment
 from .models import Comment
+
+
+class _LikedByMeMixin(serializers.Serializer):
+    """
+    `likedByMe` for the requesting user, instead of exposing the list of
+    user ids who liked a comment. Uses the prefetched likes (no extra query).
+    Needs the request in the serializer context.
+    """
+
+    likedByMe = serializers.SerializerMethodField()
+
+    def get_likedByMe(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not (user and user.is_authenticated):
+            return False
+        return any(liker.pk == user.pk for liker in obj.likes.all())
+
 
 
 # ============================================================================
 # Blog Comment serializers
 # ============================================================================
 
-class ReplySerializer(serializers.ModelSerializer):
+class ReplySerializer(_LikedByMeMixin, serializers.ModelSerializer):
     """
     ReplySerializer — Nested comment reply serialization (one level deep).
     
@@ -51,8 +69,8 @@ class ReplySerializer(serializers.ModelSerializer):
       status: Moderation status (pending, approved, rejected)
       
     Fields (Relationships):
-      user: Nested UserSerializer (reply author)
-      likes: Array of user IDs who liked this reply
+      user: Nested PublicUserSerializer (reply author)
+      likedByMe: Whether the requesting user liked this reply
       numberOfLikes: Computed total likes
       
     Fields (Metadata):
@@ -75,7 +93,7 @@ class ReplySerializer(serializers.ModelSerializer):
     userId = serializers.PrimaryKeyRelatedField(source="user", read_only=True)
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
-    user = UserSerializer(read_only=True)
+    user = PublicUserSerializer(read_only=True)
     numberOfLikes = serializers.SerializerMethodField()
     parentId = serializers.PrimaryKeyRelatedField(source="parent", read_only=True)
 
@@ -83,16 +101,16 @@ class ReplySerializer(serializers.ModelSerializer):
         model = Comment
         fields = [
             "_id", "id", "content", "postId", "userId", "user",
-            "likes", "numberOfLikes", "parentId", "is_edited",
+            "likedByMe", "numberOfLikes", "parentId", "is_edited",
             "status", "created_at", "createdAt", "updatedAt",
         ]
-        read_only_fields = ["created_at", "updated_at", "likes", "is_edited"]
+        read_only_fields = ["created_at", "updated_at", "is_edited", "status"]
 
     def get_numberOfLikes(self, obj):
         return obj.likes.count()
 
 
-class CommentSerializer(serializers.ModelSerializer):
+class CommentSerializer(_LikedByMeMixin, serializers.ModelSerializer):
     """
     CommentSerializer — Complete blog comment with nested replies.
     
@@ -112,8 +130,8 @@ class CommentSerializer(serializers.ModelSerializer):
       status: Moderation status (pending, approved, rejected)
       
     Fields (Relationships):
-      user: Nested UserSerializer (comment author)
-      likes: Array of user IDs who liked this comment
+      user: Nested PublicUserSerializer (comment author)
+      likedByMe: Whether the requesting user liked this comment
       numberOfLikes: Computed total likes count
       replies: Nested ReplySerializer (one-level deep reply chain)
       replyCount: Computed count of replies
@@ -125,7 +143,7 @@ class CommentSerializer(serializers.ModelSerializer):
       updatedAt: Alias for updated_at (camelCase)
     
     Nested Serializers:
-      - user: UserSerializer (comment author details)
+      - user: PublicUserSerializer (comment author details)
       - replies: ReplySerializer (many=True, replies on this comment)
     
     Backward Compatibility:
@@ -147,7 +165,7 @@ class CommentSerializer(serializers.ModelSerializer):
     userId = serializers.PrimaryKeyRelatedField(source="user", read_only=True)
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
-    user = UserSerializer(read_only=True)
+    user = PublicUserSerializer(read_only=True)
     numberOfLikes = serializers.SerializerMethodField()
     parentId = serializers.PrimaryKeyRelatedField(source="parent", read_only=True)
     replies = ReplySerializer(many=True, read_only=True)
@@ -157,11 +175,11 @@ class CommentSerializer(serializers.ModelSerializer):
         model = Comment
         fields = [
             "_id", "id", "content", "postId", "userId", "user",
-            "likes", "numberOfLikes", "parentId", "replies", "replyCount",
+            "likedByMe", "numberOfLikes", "parentId", "replies", "replyCount",
             "is_edited", "status",
             "created_at", "createdAt", "updatedAt",
         ]
-        read_only_fields = ["created_at", "updated_at", "likes", "is_edited"]
+        read_only_fields = ["created_at", "updated_at", "is_edited", "status"]
 
     def get_numberOfLikes(self, obj):
         return obj.likes.count()
@@ -201,6 +219,16 @@ class CommentCreateSerializer(serializers.Serializer):
 # Lesson Comment serializers
 # ============================================================================
 
+class AdminCommentSerializer(CommentSerializer):
+    """Comment plus the post it belongs to, for the dashboard moderation list."""
+
+    postTitle = serializers.CharField(source="post.title", read_only=True)
+    postSlug = serializers.CharField(source="post.slug", read_only=True)
+
+    class Meta(CommentSerializer.Meta):
+        fields = CommentSerializer.Meta.fields + ["postTitle", "postSlug"]
+
+
 class LessonCommentSerializer(serializers.ModelSerializer):
     """
     LessonCommentSerializer — Lesson comment serialization.
@@ -211,7 +239,7 @@ class LessonCommentSerializer(serializers.ModelSerializer):
     Fields (Identity):
       id, _id: Comment ID (pk and alias)
       lessonId: Parent lesson ID
-      user: Nested UserSerializer (comment author)
+      user: Nested PublicUserSerializer (comment author)
       
     Fields (Content):
       content: Comment text
@@ -237,7 +265,7 @@ class LessonCommentSerializer(serializers.ModelSerializer):
     _id = serializers.IntegerField(source="id", read_only=True)
     lessonId = serializers.PrimaryKeyRelatedField(source="lesson", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
-    user = UserSerializer(read_only=True)
+    user = PublicUserSerializer(read_only=True)
     numberOfLikes = serializers.SerializerMethodField()
 
     class Meta:

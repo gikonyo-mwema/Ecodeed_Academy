@@ -74,7 +74,29 @@ class ServiceSerializer(serializers.ModelSerializer):
         ret['_id'] = ret.get('id')
         ret['createdAt'] = ret.get('created_at')
         ret['updatedAt'] = ret.get('updated_at')
+        ret['processSteps'] = ret.get('process')
+        ret['metaTitle'] = ret.get('meta_title')
+        ret['metaDescription'] = ret.get('meta_description')
+        ret['isFeatured'] = ret.get('is_featured')
+        ret['projectTypes'] = ret.get('project_types')
         return ret
+
+
+class ServiceListSerializer(serializers.ModelSerializer):
+    """
+    Public Services page cards: only what a card shows (the full serializer
+    ships every service's long HTML description on each list request).
+    """
+
+    _id = serializers.IntegerField(source='id', read_only=True)
+    shortDescription = serializers.CharField(source='short_description', read_only=True)
+    isFeatured = serializers.BooleanField(source='is_featured', read_only=True)
+
+    class Meta:
+        model = Service
+        fields = ['id', '_id', 'title', 'slug', 'category', 'icon', 'image',
+                  'short_description', 'shortDescription', 'is_featured', 'isFeatured']
+        read_only_fields = fields
 
 
 class AboutUsSerializer(serializers.ModelSerializer):

@@ -70,11 +70,11 @@
  * **Endpoints:**
  *   GET /api/v1/categories/ — Fetch available post categories
  *   GET /api/v1/tags/ — Fetch available tags for autocomplete
- *   POST /api/v1/posts/ — Create new blog post
- *   GET /api/v1/posts/{postId}/ — Fetch post data for editing
- *   PUT /api/v1/posts/{postId}/ — Update existing post
- *   POST /api/v1/posts/{postId}/publish/ — Publish draft post
- *   POST /api/v1/posts/image-upload/ — Upload featured image
+ *   POST /api/v1/tags/ — Create a tag (from the tag picker)
+ *   POST /api/v1/posts/ — Create new blog post (draft by default)
+ *   GET /api/v1/posts/{postId}/ — Fetch post data for editing (any status for staff)
+ *   PUT /api/v1/posts/{postId}/ — Update existing post (status decides publish/unpublish)
+ *   POST /api/v1/upload/upload — Upload an image (featured or inline)
  * 
  * **Post Data Structure:**
  *   - title, slug, content (HTML from TipTap)
@@ -101,24 +101,24 @@
  * - saving: boolean (save in progress)
  * - error: string | null (error messages)
  * - showPreview: boolean (preview toggle)
- * - autoSaveTimer: interval reference
- * 
- * Redux state:
- * - currentUser: from user reducer (verify author permissions)
+ * - savedStatus: status as last persisted (decides draft vs live controls)
  * 
  * ═══════════════════════════════════════════════════════════════════════════════════
  * AUTO-SAVE WORKFLOW
  * ═══════════════════════════════════════════════════════════════════════════════════
  * 
- * Draft mode (status = 'draft'):
- *   - Auto-save fires every 30 seconds
- *   - Saves to /api/v1/posts/ as draft
- *   - No notification (silent save)
- *   - Draft indicator shows \"Last saved: 2 minutes ago\"
+ * Not yet live (new post / draft):
+ *   - Every 30s, saves as draft IF the content changed since the last save
+ *   - Reads the latest form state from a ref (no stale snapshots)
+ *   - One save at a time (prevents duplicate drafts); failures shown in the top bar
+ *   - Primary button publishes (or schedules)
+ *
+ * Live (published / scheduled):
+ *   - No auto-save and no "Save Draft": saving never changes visibility
+ *   - Primary button "Update" keeps the selected status; choosing Draft in
+ *     the Status dropdown turns it into an explicit "Unpublish" (confirmed)
  * 
- * Publish mode:
- *   - No auto-save (manual publish required)
- *   - Can save as draft first, then publish
+ * Leaving the page with unsaved changes triggers the browser's warning.
  * 
  * ═══════════════════════════════════════════════════════════════════════════════════
  * KEYBOARD SHORTCUTS
@@ -129,7 +129,6 @@
  * - Ctrl+I / Cmd+I: Italic
  * - Ctrl+U / Cmd+U: Underline
  * - Ctrl+` : Code
- * - Ctrl+S / Cmd+S: Save draft
  * 
  * @version 2.0.0
  * @author Gikonyo Mwema
@@ -144,7 +143,6 @@
  */
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useSelector } from 'react-redux';
 import { Button, Alert, Spinner, Badge } from 'flowbite-react';
 import {
   FiSave, FiEye, FiSend, FiClock, FiStar, FiArrowLeft, FiCheck,
@@ -166,6 +164,54 @@ const STATUS_OPTIONS = [
   { value: 'published', label: 'Published', icon: <FiSend size={14} />, color: 'success' },
   { value: 'scheduled', label: 'Scheduled', icon: <FiClock size={14} />, color: 'warning' },
 ];
+
+// Statuses where the post is (or will automatically become) visible to readers.
+// For these, saving must never silently change visibility.
+const LIVE_STATUSES = ['published', 'scheduled'];
+
+/**
+ * Format a date as the value a <input type="datetime-local"> expects,
+ * in the browser's LOCAL time. (toISOString() would give UTC, which the
+ * input then misreads as local — shifting schedules by the UTC offset.)
+ */
+function toLocalInputValue(date) {
+  const d = new Date(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** API payload for the current form state. */
+function buildPayload(formData) {
+  return {
+    title: formData.title,
+    content: formData.content,
+    category: formData.category || 'uncategorized',
+    image: formData.image || '',
+    status: formData.status,
+    scheduled_for: formData.status === 'scheduled' && formData.scheduled_for
+      ? new Date(formData.scheduled_for).toISOString()
+      : null,
+    featured: formData.featured,
+    tag_ids: formData.tag_ids,
+    meta_title: formData.meta_title || '',
+    meta_description: formData.meta_description || '',
+    canonical_url: formData.canonical_url || '',
+    og_image: formData.og_image || '',
+    twitter_image: formData.twitter_image || '',
+    // Sent only when edited by hand; otherwise the server keeps the URL
+    // following the title (until first publish) and the excerpt following
+    // the content.
+    ...(formData.slugEdited ? { slug: formData.slug } : {}),
+    ...(formData.excerptEdited ? { excerpt: formData.excerpt } : {}),
+  };
+}
+
+/** Snapshot of the editable content, used to detect unsaved changes. */
+function contentSnapshot(formData) {
+  // eslint-disable-next-line no-unused-vars
+  const { status, scheduled_for, ...content } = buildPayload(formData);
+  return JSON.stringify(content);
+}
 
 // ---------------------------------------------------------------------------
 // Category picker (fetches from API instead of hardcoded)
@@ -221,12 +267,15 @@ function CategorySelect({ value, onChange }) {
 function TagSelect({ selected = [], onChange }) {
   const [tags, setTags] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [newTag, setNewTag] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [tagError, setTagError] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
     const fetchTags = async () => {
       try {
-        const data = await apiFetch('/api/v1/tags/');
+        const data = await apiFetch('/api/v1/tags/?limit=200');
         if (!cancelled) setTags(data?.results || data || []);
       } catch {
         // Non-critical
@@ -245,28 +294,77 @@ function TagSelect({ selected = [], onChange }) {
     onChange(next);
   };
 
+  // Create a tag (or select the existing one with that name)
+  const addTag = async () => {
+    const name = newTag.trim().replace(/^#/, '');
+    if (!name || creating) return;
+    const existing = tags.find((t) => t.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      if (!selected.includes(existing.id)) onChange([...selected, existing.id]);
+      setNewTag('');
+      return;
+    }
+    setCreating(true);
+    setTagError(null);
+    try {
+      const tag = await apiFetch('/api/v1/tags/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      setTags((prev) => [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)));
+      onChange([...selected, tag.id]);
+      setNewTag('');
+    } catch (err) {
+      setTagError(err.message || 'The tag could not be created.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
   if (loading) return <p className="text-xs text-gray-400">Loading tags…</p>;
-  if (tags.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap gap-2">
-      {tags.map((tag) => {
-        const isActive = selected.includes(tag.id);
-        return (
-          <button
-            key={tag.id}
-            type="button"
-            onClick={() => toggle(tag.id)}
-            className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
-              isActive
-                ? 'bg-teal-100 dark:bg-teal-900 border-teal-400 text-teal-700 dark:text-teal-300'
-                : 'border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:border-teal-300'
-            }`}
-          >
-            #{tag.name}
-          </button>
-        );
-      })}
+    <div className="flex flex-col gap-2">
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {tags.map((tag) => {
+            const isActive = selected.includes(tag.id);
+            return (
+              <button
+                key={tag.id}
+                type="button"
+                onClick={() => toggle(tag.id)}
+                aria-pressed={isActive}
+                className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
+                  isActive
+                    ? 'bg-teal-100 dark:bg-teal-900 border-teal-400 text-teal-700 dark:text-teal-300'
+                    : 'border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:border-teal-300'
+                }`}
+              >
+                #{tag.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <input
+          id="new-tag"
+          type="text"
+          value={newTag}
+          onChange={(e) => { setNewTag(e.target.value); setTagError(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }}
+          placeholder="Add a tag…"
+          maxLength={80}
+          aria-label="New tag name"
+          className="text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-800 dark:text-white focus:ring-1 focus:ring-teal-500 w-48"
+        />
+        <Button size="xs" color="gray" onClick={addTag} disabled={!newTag.trim() || creating} isProcessing={creating}>
+          Add tag
+        </Button>
+      </div>
+      {tagError && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{tagError}</p>}
     </div>
   );
 }
@@ -278,7 +376,6 @@ export default function PostEditorPage() {
   const { postId } = useParams();
   const isEdit = Boolean(postId);
   const navigate = useNavigate();
-  const { currentUser } = useSelector((state) => state.user);
 
   // ── Form state ──────────────────────────────────────────────────────
   const [formData, setFormData] = useState({
@@ -290,6 +387,10 @@ export default function PostEditorPage() {
     scheduled_for: '',
     featured: false,
     tag_ids: [],
+    slug: '',
+    slugEdited: false,
+    excerpt: '',
+    excerptEdited: false,
     // SEO
     meta_title: '',
     meta_description: '',
@@ -303,9 +404,22 @@ export default function PostEditorPage() {
   const [success, setSuccess] = useState(null);
   const [showPreview, setShowPreview] = useState(false);
   const [lastSaved, setLastSaved] = useState(null);
+  const [autosaveError, setAutosaveError] = useState(null);
+  // Status and URL slug as last persisted on the server (null = not saved yet)
+  const [savedStatus, setSavedStatus] = useState(null);
+  const [savedSlug, setSavedSlug] = useState(null);
 
-  const autoSaveTimer = useRef(null);
   const existingPostId = useRef(null); // for auto-save of new posts that become drafts
+  // Always-current form state for timers/callbacks (avoids stale closures)
+  const formRef = useRef(formData);
+  formRef.current = formData;
+  // Content snapshot as last persisted; compared to detect unsaved changes
+  const savedSnapshot = useRef(contentSnapshot(formData));
+  // Guards against overlapping saves (which could POST duplicate drafts)
+  const savingRef = useRef(false);
+
+  const isLive = LIVE_STATUSES.includes(savedStatus);
+  const isDirty = contentSnapshot(formData) !== savedSnapshot.current;
 
   // ── Field updater shorthand ─────────────────────────────────────────
   const update = useCallback((field, value) => {
@@ -326,29 +440,35 @@ export default function PostEditorPage() {
     const fetchPost = async () => {
       try {
         setLoadingPost(true);
-        // showAll=1 so drafts/scheduled posts load in edit mode too
+        // Staff get posts of any status here (drafts, scheduled, archived)
         const data = await apiFetch(`/api/v1/posts/${postId}/?showAll=1`);
         if (cancelled) return;
 
         const post = data;
-          existingPostId.current = post._id || post.id;
-          setFormData({
-            title: post.title || '',
-            content: post.content || '',
-            category: post.category_detail?.slug || post.category || '',
-            image: post.image || '',
-            status: post.status || 'published',
-            scheduled_for: post.scheduled_for
-              ? new Date(post.scheduled_for).toISOString().slice(0, 16)
-              : '',
-            featured: post.featured || false,
-            tag_ids: post.tags?.map((t) => (typeof t === 'object' ? t.id : t)) || [],
-            meta_title: post.meta_title || '',
-            meta_description: post.meta_description || '',
-            canonical_url: post.canonical_url || '',
-            og_image: post.og_image || '',
-            twitter_image: post.twitter_image || '',
-          });
+        existingPostId.current = post._id || post.id;
+        const loaded = {
+          title: post.title || '',
+          content: post.content || '',
+          category: post.category_detail?.slug || post.category || '',
+          image: post.image || '',
+          status: post.status || 'published',
+          scheduled_for: post.scheduled_for ? toLocalInputValue(post.scheduled_for) : '',
+          featured: post.featured || false,
+          tag_ids: post.tags?.map((t) => (typeof t === 'object' ? t.id : t)) || [],
+          meta_title: post.meta_title || '',
+          meta_description: post.meta_description || '',
+          canonical_url: post.canonical_url || '',
+          og_image: post.og_image || '',
+          twitter_image: post.twitter_image || '',
+          slug: post.slug || '',
+          slugEdited: false,
+          excerpt: post.excerpt || '',
+          excerptEdited: false,
+        };
+        savedSnapshot.current = contentSnapshot(loaded);
+        setSavedStatus(loaded.status);
+        setSavedSlug(post.slug || null);
+        setFormData(loaded);
       } catch (err) {
         if (!cancelled) setError(err.message || 'Failed to load post');
       } finally {
@@ -359,86 +479,113 @@ export default function PostEditorPage() {
     return () => { cancelled = true; };
   }, [isEdit, postId]);
 
-  // ── Auto-save (draft only, every 30s) ───────────────────────────────
-  useEffect(() => {
-    if (formData.status !== 'draft' || !formData.title.trim()) return;
-
-    autoSaveTimer.current = setInterval(() => {
-      saveDraft(true);
-    }, AUTOSAVE_INTERVAL);
-
-    return () => clearInterval(autoSaveTimer.current);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formData.status, formData.title]);
-
   // ── Save helpers ────────────────────────────────────────────────────
-  const buildPayload = useCallback(() => {
-    return {
-      title: formData.title,
-      content: formData.content,
-      category: formData.category || 'uncategorized',
-      image: formData.image || '',
-      status: formData.status,
-      scheduled_for: formData.status === 'scheduled' && formData.scheduled_for
-        ? new Date(formData.scheduled_for).toISOString()
-        : null,
-      featured: formData.featured,
-      tag_ids: formData.tag_ids,
-      meta_title: formData.meta_title || '',
-      meta_description: formData.meta_description || '',
-      canonical_url: formData.canonical_url || '',
-      og_image: formData.og_image || '',
-      twitter_image: formData.twitter_image || '',
-    };
-  }, [formData]);
+  /**
+   * Create or update the post with `status`, from the CURRENT form state.
+   * Returns the saved post, or null if another save was already running.
+   */
+  const persist = useCallback(async (status) => {
+    if (savingRef.current) return null;
+    savingRef.current = true;
+    try {
+      const snapshotForm = formRef.current;
+      const payload = { ...buildPayload(snapshotForm), status };
+      const id = existingPostId.current || postId;
 
+      const data = id
+        ? await apiFetch(`/api/v1/posts/${id}/`, { method: 'PUT', body: JSON.stringify(payload) })
+        : await apiFetch('/api/v1/posts/', { method: 'POST', body: JSON.stringify(payload) });
+
+      existingPostId.current = data._id || data.id;
+      savedSnapshot.current = contentSnapshot(snapshotForm);
+      setSavedStatus(data.status || status);
+      setSavedSlug(data.slug || null);
+      // Show the server's automatic URL / excerpt unless the author is editing them
+      setFormData((prev) => ({
+        ...prev,
+        slug: prev.slugEdited ? prev.slug : (data.slug || prev.slug),
+        excerpt: prev.excerptEdited ? prev.excerpt : (data.excerpt ?? prev.excerpt),
+      }));
+      setLastSaved(new Date());
+      setAutosaveError(null);
+      return data;
+    } finally {
+      savingRef.current = false;
+    }
+  }, [postId]);
+
+  /** Save as draft. Only offered while the post is not live. */
   const saveDraft = useCallback(async (silent = false) => {
-    if (!formData.title.trim()) return;
+    if (!formRef.current.title.trim()) return;
     if (!silent) setIsSubmitting(true);
 
     try {
-      const payload = buildPayload();
-      payload.status = 'draft';
-
-      const id = existingPostId.current || postId;
-      let data;
-
-      if (id) {
-        // Update existing
-        data = await apiFetch(`/api/v1/posts/${id}/`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-      } else {
-        // Create new draft
-        data = await apiFetch('/api/v1/posts/', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        existingPostId.current = data._id || data.id;
-      }
-
-      setLastSaved(new Date());
-      if (!silent) setSuccess('Draft saved');
+      const data = await persist('draft');
+      if (data && !silent) setSuccess('Draft saved');
     } catch (err) {
-      if (!silent) setError(err.message || 'Failed to save draft');
+      const message = err.message || 'Failed to save draft';
+      if (silent) setAutosaveError(message);
+      else setError(message);
     } finally {
       if (!silent) setIsSubmitting(false);
     }
-  }, [buildPayload, currentUser._id, postId]);
+  }, [persist]);
+
+  // ── Auto-save (drafts only, every 30s, only when something changed) ──
+  useEffect(() => {
+    if (isLive) return undefined; // never auto-change a live post
+
+    const timer = setInterval(() => {
+      const current = formRef.current;
+      if (!current.title.trim()) return;
+      if (contentSnapshot(current) === savedSnapshot.current) return;
+      saveDraft(true);
+    }, AUTOSAVE_INTERVAL);
+
+    return () => clearInterval(timer);
+  }, [isLive, saveDraft]);
+
+  // ── Warn before leaving with unsaved changes ────────────────────────
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  /**
+   * Status the primary button will save. Drafts get published; a live
+   * post keeps whatever the Status dropdown says (choosing Draft there is
+   * an explicit unpublish).
+   */
+  const targetStatus = isLive || formData.status !== 'draft' ? formData.status : 'published';
+
+  const primaryLabel = (() => {
+    if (targetStatus === 'draft') return 'Unpublish';
+    if (targetStatus === 'scheduled') return savedStatus === 'scheduled' ? 'Update' : 'Schedule';
+    if (targetStatus === 'published') return savedStatus === 'published' ? 'Update' : 'Publish';
+    return 'Save';
+  })();
 
   const handlePublish = useCallback(async () => {
+    const current = formRef.current;
     // Validation
-    if (!formData.title.trim()) {
+    if (!current.title.trim()) {
       setError('Title is required');
       return;
     }
-    if (!formData.content.trim() || formData.content === '<p></p>') {
+    if (!current.content.trim() || current.content === '<p></p>') {
       setError('Content is required');
       return;
     }
-    if (formData.status === 'scheduled' && !formData.scheduled_for) {
+    if (targetStatus === 'scheduled' && !current.scheduled_for) {
       setError('Please set a publish date/time for scheduled posts');
+      return;
+    }
+    if (targetStatus === 'draft' && !window.confirm('Unpublish this post? It will be hidden from readers until you publish it again.')) {
       return;
     }
 
@@ -446,31 +593,20 @@ export default function PostEditorPage() {
     setError(null);
 
     try {
-      const payload = buildPayload();
-      payload.status = formData.status === 'draft' ? 'published' : formData.status;
-
-      const id = existingPostId.current || postId;
-      let data;
-
-      if (id) {
-        data = await apiFetch(`/api/v1/posts/${id}/`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-      } else {
-        data = await apiFetch('/api/v1/posts/', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+      const data = await persist(targetStatus);
+      if (!data) {
+        setError('A save is already in progress — please try again in a moment.');
+        return;
       }
-
-      navigate(`/post/${data.slug}`);
+      // Only published posts have a public page to land on
+      if (data.status === 'published') navigate(`/post/${data.slug}`);
+      else navigate('/dashboard?tab=posts');
     } catch (err) {
-      setError(err.message || 'Failed to publish');
+      setError(err.message || 'Failed to save');
     } finally {
       setIsSubmitting(false);
     }
-  }, [buildPayload, currentUser._id, postId, navigate, formData]);
+  }, [persist, targetStatus, navigate]);
 
   // ── Loading state ───────────────────────────────────────────────────
   if (loadingPost) {
@@ -503,22 +639,31 @@ export default function PostEditorPage() {
 
           {/* Actions */}
           <div className="flex items-center gap-2">
-            {lastSaved && (
+            {autosaveError ? (
+              <span className="text-xs text-red-500 hidden sm:inline" role="status">
+                Autosave failed — save manually
+              </span>
+            ) : isDirty ? (
+              <span className="text-xs text-gray-400 hidden sm:inline">Unsaved changes</span>
+            ) : lastSaved && (
               <span className="text-xs text-gray-400 hidden sm:flex items-center gap-1">
                 <FiCheck size={12} />
                 Saved {lastSaved.toLocaleTimeString()}
               </span>
             )}
 
-            <Button
-              size="sm"
-              color="gray"
-              onClick={() => saveDraft(false)}
-              disabled={isSubmitting || !formData.title.trim()}
-            >
-              <FiSave size={14} className="mr-1" />
-              Save Draft
-            </Button>
+            {/* Live posts are saved with Update; "Save Draft" would unpublish them */}
+            {!isLive && (
+              <Button
+                size="sm"
+                color="gray"
+                onClick={() => saveDraft(false)}
+                disabled={isSubmitting || !formData.title.trim()}
+              >
+                <FiSave size={14} className="mr-1" />
+                Save Draft
+              </Button>
+            )}
 
             <Button
               size="sm"
@@ -529,6 +674,18 @@ export default function PostEditorPage() {
               {showPreview ? 'Edit' : 'Preview'}
             </Button>
 
+            {/* The real page; staff can open unpublished posts (preview banner) */}
+            {savedSlug && (
+              <a
+                href={`/post/${savedSlug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-teal-600 dark:text-teal-400 hover:underline hidden md:inline"
+              >
+                Open on site{isDirty ? ' (last save)' : ''}
+              </a>
+            )}
+
             <Button
               size="sm"
               className="bg-teal-500 hover:bg-teal-600 text-white"
@@ -537,7 +694,7 @@ export default function PostEditorPage() {
               isProcessing={isSubmitting}
             >
               <FiSend size={14} className="mr-1" />
-              {isEdit ? 'Update' : 'Publish'}
+              {primaryLabel}
             </Button>
           </div>
         </div>
@@ -600,6 +757,7 @@ export default function PostEditorPage() {
                 {STATUS_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
+                {formData.status === 'archived' && <option value="archived">Archived</option>}
               </select>
             </div>
 
@@ -611,7 +769,7 @@ export default function PostEditorPage() {
                   type="datetime-local"
                   value={formData.scheduled_for}
                   onChange={(e) => update('scheduled_for', e.target.value)}
-                  min={new Date().toISOString().slice(0, 16)}
+                  min={toLocalInputValue(new Date())}
                   className="text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:text-white focus:ring-1 focus:ring-teal-500 min-w-[200px]"
                   required
                 />
@@ -666,6 +824,48 @@ export default function PostEditorPage() {
               placeholder="Start writing your article…"
               minHeight="400px"
             />
+          </div>
+
+          {/* ── URL and excerpt ──────────────────────────────────────── */}
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="min-w-0">
+              <label htmlFor="post-slug" className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1">
+                Post URL
+              </label>
+              <div className="flex items-center rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 focus-within:ring-1 focus-within:ring-teal-500">
+                <span className="pl-3 text-sm text-gray-400 select-none">/post/</span>
+                <input
+                  id="post-slug"
+                  type="text"
+                  value={formData.slug}
+                  placeholder="generated-from-the-title"
+                  onChange={(e) => setFormData((prev) => ({ ...prev, slug: e.target.value, slugEdited: true }))}
+                  className="flex-1 min-w-0 text-sm border-0 bg-transparent dark:text-white focus:ring-0 py-2 pr-3 pl-1"
+                />
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {savedStatus === 'published'
+                  ? 'Changing this breaks links people have already shared.'
+                  : 'Follows the title until you publish, unless you change it here.'}
+              </p>
+            </div>
+            <div className="min-w-0">
+              <label htmlFor="post-excerpt" className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1">
+                Excerpt
+              </label>
+              <textarea
+                id="post-excerpt"
+                rows={3}
+                maxLength={300}
+                value={formData.excerpt}
+                placeholder="Leave blank to use the opening of the post."
+                onChange={(e) => setFormData((prev) => ({ ...prev, excerpt: e.target.value, excerptEdited: true }))}
+                className="w-full text-sm border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:text-white focus:ring-1 focus:ring-teal-500"
+              />
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Shown on post cards, in search results and as the subtitle. {formData.excerpt.length}/300
+              </p>
+            </div>
           </div>
 
           {/* ── SEO Panel ────────────────────────────────────────────── */}

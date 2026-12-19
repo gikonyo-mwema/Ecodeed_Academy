@@ -26,6 +26,8 @@ services:
       # Redis runs inside this container, so use localhost
       - CELERY_BROKER_URL=redis://localhost:6379/0
       - CELERY_RESULT_BACKEND=redis://localhost:6379/1
+      # Shared cache (DRF throttle counters) in the same Redis, separate DB
+      - REDIS_CACHE_URL=redis://localhost:6379/2
     depends_on:
       - db  # Wait for database to be ready before starting
 

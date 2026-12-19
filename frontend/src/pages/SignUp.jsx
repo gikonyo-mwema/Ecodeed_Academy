@@ -37,6 +37,7 @@
 import { Alert, Button, Label, Spinner, TextInput } from "flowbite-react";
 import { useState, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
+import { getPostAuthRedirect, withRedirect } from "../utils/redirect";
 import { useDispatch, useSelector } from "react-redux";
 import OAuth from "../components/OAuth";
 import { signUp } from "../redux/user/userSlice";
@@ -60,6 +61,8 @@ export default function SignUp() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
+  // Return to the page that sent the user here (e.g. a course they were enrolling in)
+  const redirectTo = getPostAuthRedirect(location);
 
   // use redux state for loading/errors so we can show backend messages
   const { loading, error: errorMessage, currentUser } = useSelector((state) => state.user);
@@ -74,9 +77,9 @@ export default function SignUp() {
   // if user is already logged in, send them home
   useEffect(() => {
     if (currentUser) {
-      navigate("/");
+      navigate(redirectTo, { replace: true, state: { newUser: true } });
     }
-  }, [currentUser, navigate]);
+  }, [currentUser, navigate, redirectTo]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -108,7 +111,7 @@ export default function SignUp() {
 
       if (signUp.fulfilled.match(resultAction)) {
         // Automatically logged in by redux slice; redirect to home/dashboard
-        navigate("/", { state: { newUser: true } });
+        navigate(redirectTo, { replace: true, state: { newUser: true } });
       }
     } catch {
       // Handled by Redux error state
@@ -286,7 +289,7 @@ export default function SignUp() {
           <div className="text-sm mt-6 text-center text-gray-600 dark:text-gray-300">
             Already have an account?{" "}
             <Link
-              to="/sign-in"
+              to={withRedirect("/sign-in", location)}
               className="text-brand-green hover:text-brand-green/80 font-medium"
             >
               Sign in

@@ -179,10 +179,16 @@ class Course(models.Model):
         """Backward compatibility: is_live property returns True only if status is LIVE"""
         return self.status == 'LIVE'
 
+    @property
+    def requires_payment(self):
+        """Single source of truth for paid vs free: free flag OR zero price means free."""
+        return not self.is_free and (self.price or 0) > 0
+
     class Meta:
         # Database indexes for frequently filtered fields
         indexes = [
             models.Index(fields=['category']),
+            models.Index(fields=['status']),
             models.Index(fields=['-created_at']),
         ]
 
@@ -670,9 +676,8 @@ class Enrollment(models.Model):
     
     Methods:
       __str__(): Returns "student@email enrolled in Course Title"
-      get_completion_percentage(): Calculate % progress
-      mark_lesson_complete(): Update progress when lesson done
-      mark_course_complete(): Set status to "completed"
+      Progress is derived from LessonCompletion rows (the `progress` JSON
+      field is legacy and no longer written).
       
     Constraints:
       - unique_together: (user, course) - One enrollment per student per course
@@ -753,17 +758,7 @@ class Enrollment(models.Model):
 
     def __str__(self):
         return f"{self.user.email} enrolled in {self.course.title}"
-    
-    def get_completion_percentage(self):
-        """Calculate course completion percentage"""
-        return self.progress.get('completion_percentage', 0)
-    
-    def mark_lesson_complete(self, lesson):
-        """Update progress when student completes a lesson"""
-        if 'lessons_completed' not in self.progress:
-            self.progress['lessons_completed'] = 0
-        self.progress['lessons_completed'] += 1
-        self.save(update_fields=['progress', 'updated_at'])
+
 
 class LessonCompletion(models.Model):
     """

@@ -125,7 +125,8 @@ export default function FooterComponent() {
             try {
                 const data = await apiFetch('/api/v1/courses/');
                 const list = data?.results || (Array.isArray(data) ? data : []);
-                setTotalCourses(list.length);
+                // `count` is the real total; `list` is only the first page.
+                setTotalCourses(data?.count ?? list.length);
                 setCourses(list.slice(0, FOOTER_COURSE_LIMIT));
             } catch {
                 // Silently fail

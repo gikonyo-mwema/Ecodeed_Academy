@@ -46,7 +46,7 @@ class LatestPostsFeed(Feed):
     def items(self):
         return (
             Post.objects.filter(status=Post.Status.PUBLISHED)
-            .select_related("user", "category_fk")
+            .select_related("user", "category")
             .order_by("-published_at")[:FEED_LIMIT]
         )
 
@@ -68,12 +68,14 @@ class LatestPostsFeed(Feed):
 
     def item_author_name(self, item):
         u = item.user
-        return u.get_full_name() or u.email
+        if u is None:
+            return 'Ecodeed'
+        return u.get_full_name() or 'Ecodeed'
 
     def item_categories(self, item):
         cats = []
-        if item.category_fk:
-            cats.append(item.category_fk.name)
+        if item.category:
+            cats.append(item.category.name)
         cats.extend(item.tags.values_list("name", flat=True))
         return cats
 
@@ -106,8 +108,8 @@ class CategoryPostsFeed(Feed):
 
     def items(self, obj):
         return (
-            Post.objects.filter(status=Post.Status.PUBLISHED, category_fk=obj)
-            .select_related("user", "category_fk")
+            Post.objects.filter(status=Post.Status.PUBLISHED, category=obj)
+            .select_related("user", "category")
             .order_by("-published_at")[:FEED_LIMIT]
         )
 
@@ -125,11 +127,13 @@ class CategoryPostsFeed(Feed):
 
     def item_author_name(self, item):
         u = item.user
-        return u.get_full_name() or u.email
+        if u is None:
+            return 'Ecodeed'
+        return u.get_full_name() or 'Ecodeed'
 
     def item_categories(self, item):
         cats = []
-        if item.category_fk:
-            cats.append(item.category_fk.name)
+        if item.category:
+            cats.append(item.category.name)
         cats.extend(item.tags.values_list("name", flat=True))
         return cats

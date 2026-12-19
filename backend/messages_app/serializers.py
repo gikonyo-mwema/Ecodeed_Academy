@@ -2,7 +2,13 @@
 Serializers for the Messages & Newsletter app.
 """
 
+from email.utils import parseaddr
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from rest_framework import serializers
+
+from leads.models import Lead
 from .models import NewsletterSubscriber, ContactMessage, EmailCampaign, EmailDeliveryLog, Announcement
 
 
@@ -53,8 +59,9 @@ class ContactMessageListSerializer(serializers.ModelSerializer):
 class EmailCampaignCreateSerializer(serializers.ModelSerializer):
     """Used when an admin/instructor creates a new broadcast."""
 
+    # Plain addresses or "Name <address>" (Outlook / spreadsheet exports).
     recipient_emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=serializers.CharField(max_length=320),
         required=False,
         allow_empty=True,
     )
@@ -68,6 +75,30 @@ class EmailCampaignCreateSerializer(serializers.ModelSerializer):
             'scheduled_at', 'status', 'recipient_count', 'sent_at', 'created_at',
         ]
         read_only_fields = ['id', 'status', 'recipient_count', 'sent_at', 'created_at']
+
+    def validate_recipient_emails(self, value):
+        emails, invalid = [], []
+        for entry in value:
+            address = parseaddr(entry.strip())[1].strip().lower()
+            try:
+                validate_email(address)
+            except DjangoValidationError:
+                invalid.append(entry.strip())
+            else:
+                emails.append(address)
+        if invalid:
+            shown = ', '.join(invalid[:20]) + (f' and {len(invalid) - 20} more' if len(invalid) > 20 else '')
+            # One plain string so the dashboard can show it as-is.
+            raise serializers.ValidationError(
+                f'{len(invalid)} address(es) are not valid: {shown}. Fix or remove them and try again.'
+            )
+        return list(dict.fromkeys(emails))
+
+    def validate_lead_status(self, value):
+        valid = {choice for choice, _ in Lead._meta.get_field('conversion_status').choices}
+        if value and value not in valid:
+            raise serializers.ValidationError(f'Choose one of: {", ".join(sorted(valid))}.')
+        return value
 
     def validate(self, attrs):
         audience_type = attrs.get('audience_type')
@@ -93,9 +124,7 @@ class EmailCampaignCreateSerializer(serializers.ModelSerializer):
                 'lead_course_id': 'Choose a course for course leads.',
             })
 
-        attrs['recipient_emails'] = list(dict.fromkeys(
-            email.strip().lower() for email in recipient_emails
-        ))
+        attrs['recipient_emails'] = recipient_emails
         return attrs
 
 
@@ -106,7 +135,7 @@ class EmailCampaignListSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmailCampaign
         fields = [
-            'id', 'subject', 'audience_type', 'status',
+            'id', 'subject', 'body', 'audience_type', 'is_course_update', 'status',
             'recipient_count', 'sent_by_email', 'scheduled_at', 'sent_at', 'created_at',
         ]
         read_only_fields = fields

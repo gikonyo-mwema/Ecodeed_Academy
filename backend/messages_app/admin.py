@@ -47,7 +47,7 @@ Contact Messages:
 """
 
 from django.contrib import admin
-from .models import NewsletterSubscriber, ContactMessage, EmailCampaign, EmailDeliveryLog, Announcement
+from .models import NewsletterSubscriber, ContactMessage, EmailCampaign, EmailDeliveryLog, Announcement, MarketingOptOut
 
 
 @admin.register(NewsletterSubscriber)
@@ -197,3 +197,10 @@ class AnnouncementAdmin(admin.ModelAdmin):
     list_filter = ('is_active',)
     list_editable = ('is_active',)
     search_fields = ('text',)
+
+
+@admin.register(MarketingOptOut)
+class MarketingOptOutAdmin(admin.ModelAdmin):
+    """Addresses excluded from every broadcast. Delete a row to allow email again."""
+    list_display = ('email', 'created_at')
+    search_fields = ('email',)

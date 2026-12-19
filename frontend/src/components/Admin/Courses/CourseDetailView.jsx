@@ -26,6 +26,7 @@ import {
   HiExternalLink, HiDownload, HiOutlineEye,
 } from 'react-icons/hi';
 import { Link } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import { apiFetch } from '../../../utils/api';
 
 /* ── Tab Button ── */
@@ -60,6 +61,8 @@ TabBtn.propTypes = {
    ── MAIN CourseDetailView ──
    ═══════════════════════════════════════════════════ */
 export default function CourseDetailView({ course, onBack }) {
+  // Revoking a (possibly paid) enrollment is admin-only on the API.
+  const isAdmin = useSelector((state) => state.user.currentUser?.isAdmin);
   const [activeTab, setActiveTab] = useState('info');
 
   const instructor = course?.instructor || {};
@@ -380,9 +383,11 @@ export default function CourseDetailView({ course, onBack }) {
                         </div>
                       </Table.Cell>
                       <Table.Cell>
-                        <button onClick={() => setRevokeId(e.id)} className="text-red-500 text-sm hover:underline">
-                          Revoke
-                        </button>
+                        {isAdmin && (
+                          <button onClick={() => setRevokeId(e.id)} className="text-red-500 text-sm hover:underline">
+                            Revoke
+                          </button>
+                        )}
                       </Table.Cell>
                     </Table.Row>
                   );

@@ -77,6 +77,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useSelector } from "react-redux";
+import { Link } from "react-router-dom";
 import { apiFetch } from "../../utils/api";
 import { Spinner } from "flowbite-react";
 import {
@@ -86,21 +87,13 @@ import {
 } from "react-icons/hi";
 
 /**
- * STAT CARD SUB-COMPONENT
- * 
- * Reusable KPI card with icon, label, value display
- * 
- * @param {React.ReactNode} icon - Icon component from react-icons
- * @param {string} label - Metric label (e.g., "Total Users")
- * @param {string|number} value - Value to display (e.g., "1,234" or <Spinner />)
- * @param {string} color - Tailwind color class (e.g., "brand-green", "brand-blue")
- * @param {boolean} loading - Show spinner instead of value if true
- * @returns {JSX.Element} Rendered stat card
+ * StatCard - one KPI tile.
+ * Colors are fixed class names: Tailwind can't see class names built at runtime.
  */
-const StatCard = ({ icon: Icon, label, value, color = "brand-green", loading }) => (
+const StatCard = ({ icon: Icon, label, value, loading, hint }) => (
   <div className="flex items-center gap-4 p-5 bg-white dark:bg-gray-800 rounded-xl shadow">
-    <div className={`p-3 rounded-lg bg-${color}/10`}>
-      <Icon className={`w-7 h-7 text-${color}`} />
+    <div className="p-3 rounded-lg bg-brand-green/10">
+      <Icon className="w-7 h-7 text-brand-green" />
     </div>
     <div>
       <p className="text-sm text-gray-500 dark:text-gray-400">{label}</p>
@@ -109,144 +102,104 @@ const StatCard = ({ icon: Icon, label, value, color = "brand-green", loading }) 
       ) : (
         <p className="text-2xl font-bold text-gray-900 dark:text-white">{value ?? "—"}</p>
       )}
+      {hint && !loading && <p className="text-xs text-gray-500 dark:text-gray-400">{hint}</p>}
     </div>
   </div>
 );
 
 /**
- * ADMIN OVERVIEW SUB-COMPONENT
- * 
- * Displays platform-wide KPI statistics for administrators.
- * Fetches data from multiple endpoints and displays key metrics.
- * 
- * @returns {JSX.Element} Admin dashboard overview
+ * AttentionItem - a count of things waiting for an admin, linking to the tab
+ * where they're handled. Zero counts are shown muted.
+ */
+const AttentionItem = ({ count, label, tab }) => (
+  <Link
+    to={`/dashboard?tab=${tab}`}
+    className={`flex items-center justify-between gap-3 p-4 rounded-lg border transition-colors ${
+      count > 0
+        ? "border-amber-300 bg-amber-50 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/20 dark:hover:bg-amber-900/40"
+        : "border-gray-200 bg-white hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
+    }`}
+  >
+    <span className="text-sm text-gray-700 dark:text-gray-200">{label}</span>
+    <span className={`text-lg font-bold ${count > 0 ? "text-amber-700 dark:text-amber-300" : "text-gray-400"}`}>
+      {count}
+    </span>
+  </Link>
+);
+
+/**
+ * AdminOverview - platform KPIs plus a "Needs attention" row.
+ * Two requests: /auth/admin/summary/ (users, posts, queues) and
+ * /courses/stats/ (courses, enrollments, revenue).
  */
 function AdminOverview() {
-  // State for all data types
-  const [data, setData] = useState({
-    users: [], comments: [], posts: [], services: [],
-    courses: [], payments: [], enrollments: [],
-  });
-  
-  // State for total counts (from paginated API responses)
-  const [counts, setCounts] = useState({
-    users: 0, posts: 0, comments: 0, services: 0,
-    courses: 0, payments: 0, enrollments: 0,
-  });
-  
-  // Track loading state per data type for granular spinners
-  const [loading, setLoading] = useState({
-    users: true, posts: true, comments: true, services: true,
-    courses: true, payments: true, enrollments: true,
-  });
+  const [summary, setSummary] = useState(null);
+  const [courseStats, setCourseStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  /**
-   * FETCH DATA BY TYPE
-   * Generic data fetcher that handles various API response formats
-   * Handles pagination by extracting 'count' field from API response
-   * 
-   * Supports multiple response structures:
-   * - { users: [...], count: 100 }
-   * - { results: [...], count: 100 }
-   * - { data: [...] }
-   * - Direct array: [...]
-   * 
-   * @param {string} type - Data type to fetch (e.g., 'users', 'posts')
-   * @param {string} endpoint - API endpoint URL
-   */
-  const fetchData = useCallback(async (type, endpoint) => {
-    try {
-      setLoading(prev => ({ ...prev, [type]: true }));
-      const response = await apiFetch(endpoint);
-      
-      // Handle various API response formats
-      const responseData =
-        response[type] || response.users || response.posts ||
-        response.comments || response.services || response.courses ||
-        response.payments || response.data || response.results || [];
-      
-      // Extract total count from API response (for pagination)
-      // Most DRF APIs return "count" field in paginated responses
-      const totalCount = response.count !== undefined ? response.count : responseData.length;
-      
-      setData(prev => ({
-        ...prev,
-        [type]: Array.isArray(responseData) ? responseData : [],
-      }));
-      
-      setCounts(prev => ({
-        ...prev,
-        [type]: totalCount,
-      }));
-    } catch (err) {
-      console.error(`Failed to load ${type}:`, err.message);
-      // Keep empty array on error to prevent crashes
-    } finally {
-      setLoading(prev => ({ ...prev, [type]: false }));
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const [summaryResult, coursesResult] = await Promise.allSettled([
+      apiFetch("/api/v1/auth/admin/summary/"),
+      apiFetch("/api/v1/courses/stats/"),
+    ]);
+    if (summaryResult.status === "fulfilled") setSummary(summaryResult.value);
+    if (coursesResult.status === "fulfilled") setCourseStats(coursesResult.value);
+    const failed = [summaryResult, coursesResult].filter(r => r.status === "rejected");
+    if (failed.length) {
+      setError(`Some numbers couldn't be loaded: ${failed.map(r => r.reason?.message).join("; ")}`);
     }
+    setLoading(false);
   }, []);
 
-  /**
-   * REFRESH ALL DATA
-   * Fetches all data in parallel
-   */
-  const refreshAllData = useCallback(() => {
-    const endpoints = {
-      users:       "/api/v1/auth/users/getUsers",
-      posts:       "/api/v1/posts/",
-      comments:    "/api/v1/comments/getComments",
-      services:    "/api/v1/services/",
-      courses:     "/api/v1/courses/",
-      payments:    "/api/v1/payments/history/",
-      enrollments: "/api/v1/enrollments/",
-    };
-
-    Object.entries(endpoints).forEach(([type, endpoint]) => {
-      fetchData(type, endpoint);
-    });
-  }, [fetchData]);
-
-  /**
-   * FETCH ALL DATA ON MOUNT
-   * Fetches data from all endpoints in parallel
-   */
   useEffect(() => {
-    refreshAllData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    refresh();
+  }, [refresh]);
 
-  // Calculate KPI totals using counts from paginated API responses
-  // Falls back to data.length if count is not available
-  const totalUsers       = counts.users || data.users.length;
-  const totalPosts       = counts.posts || data.posts.length;
-  const totalCourses     = counts.courses || data.courses.length;
-  const totalEnrollments = counts.enrollments || data.enrollments.length;
-  const totalRevenue     = data.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const posts = summary?.posts || {};
+  const attention = summary?.needsAttention || {};
+  const unpublished = (posts.draft || 0) + (posts.scheduled || 0);
 
   return (
     <div className="p-3 md:mx-auto space-y-6">
-      {/* HEADER WITH REFRESH BUTTON */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Dashboard Overview</h1>
         <button
-          onClick={refreshAllData}
-          disabled={Object.values(loading).some(l => l)}
+          onClick={refresh}
+          disabled={loading}
           className="flex items-center gap-2 px-4 py-2 bg-brand-green hover:bg-green-700 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           title="Refresh dashboard data"
         >
-          <HiRefresh className={Object.values(loading).some(l => l) ? "animate-spin" : ""} />
+          <HiRefresh className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
 
-      {/* KPI STAT CARDS - 5 column grid on lg, 2 on sm, 1 on mobile */}
+      {error && (
+        <div className="p-3 rounded-lg bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-200 text-sm">{error}</div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <StatCard icon={HiOutlineUserGroup} label="Total Users"       value={totalUsers}       loading={loading.users} />
-        <StatCard icon={HiAcademicCap}      label="Total Courses"     value={totalCourses}     loading={loading.courses} />
-        <StatCard icon={HiShoppingBag}      label="Total Enrollments" value={totalEnrollments} loading={loading.enrollments} />
-        <StatCard icon={HiDocumentText}     label="Total Posts"       value={totalPosts}       loading={loading.posts} />
-        <StatCard icon={HiCurrencyDollar}   label="Total Revenue"     value={`KES ${totalRevenue.toLocaleString()}`} loading={loading.payments} />
+        <StatCard icon={HiOutlineUserGroup} label="Total Users" value={summary?.users?.total} loading={loading}
+          hint={summary?.users?.new_this_month ? `+${summary.users.new_this_month} this month` : null} />
+        <StatCard icon={HiAcademicCap} label="Total Courses" value={courseStats?.total_courses} loading={loading} />
+        <StatCard icon={HiShoppingBag} label="Total Enrollments" value={courseStats?.total_enrollments} loading={loading} />
+        <StatCard icon={HiDocumentText} label="Published Posts" value={posts.published} loading={loading}
+          hint={unpublished ? `${unpublished} draft or scheduled` : null} />
+        <StatCard icon={HiCurrencyDollar} label="Total Revenue" loading={loading}
+          value={courseStats ? `KES ${(Number(courseStats.total_revenue) || 0).toLocaleString()}` : null} />
       </div>
+
+      <section aria-labelledby="needs-attention-heading" className="space-y-3">
+        <h2 id="needs-attention-heading" className="text-lg font-semibold text-gray-800 dark:text-white">Needs attention</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <AttentionItem count={attention.pendingComments ?? 0} label="Comments awaiting moderation" tab="comments" />
+          <AttentionItem count={attention.newLeads ?? 0} label="New leads not yet contacted" tab="leads" />
+          <AttentionItem count={attention.campaignsAwaitingApproval ?? 0} label="Campaigns awaiting approval" tab="newsletter" />
+        </div>
+      </section>
     </div>
   );
 }
@@ -259,12 +212,12 @@ function AdminOverview() {
  * 
  * Data Fetched:
  * 1. GET /api/v1/courses/my-taught-courses/ → Instructor's courses
- * 2. GET /api/v1/enrollments/ → All enrollments (filtered for this instructor's courses)
+ * 2. GET /api/v1/courses/stats/ → Server-side KPIs for the instructor's courses
  * 
- * Derived Metrics:
+ * Metrics (from stats):
  * - totalStudents: Unique count of enrolled students across all courses
  * - totalEnrollments: Total enrollment records
- * - totalRevenue: Sum of course prices for paid enrollments
+ * - totalRevenue: Sum of successful payments for the instructor's courses
  * 
  * @returns {JSX.Element} Instructor-specific overview
  */
@@ -279,34 +232,22 @@ function InstructorOverview() {
   useEffect(() => {
     (async () => {
       try {
-        // Fetch instructor's taught courses
-        const coursesRes = await apiFetch("/api/v1/courses/my-taught-courses/");
+        // Course list (for the module counts below) + server-side KPIs.
+        // Revenue is the sum of successful payments, not list price x
+        // enrollments, and counts cover every enrollment, not page 1.
+        const [coursesRes, courseStats] = await Promise.all([
+          apiFetch("/api/v1/courses/my-taught-courses/"),
+          apiFetch("/api/v1/courses/stats/"),
+        ]);
         const courses = Array.isArray(coursesRes) ? coursesRes : (coursesRes.results || []);
 
-        // Fetch all enrollments system-wide
-        const enrollRes = await apiFetch("/api/v1/enrollments/");
-        const enrollments = Array.isArray(enrollRes) ? enrollRes : (enrollRes.results || []);
-
-        // Filter enrollments to only those in this instructor's courses
-        const courseIds = new Set(courses.map(c => c.id));
-        const myEnrollments = enrollments.filter(
-          e => courseIds.has(e.course_details?.id || e.course)
-        );
-        
-        // Calculate derived metrics
-        const uniqueStudents = new Set(myEnrollments.map(e => e.student_email || e.user));
-        const totalRevenue = myEnrollments.reduce(
-          (sum, e) => sum + (Number(e.course_details?.price) || 0),
-          0
-        );
-
         setStats({
-          courses,                                    // List of taught courses
-          totalCourses: courses.length,              // KPI
-          totalStudents: uniqueStudents.size,         // KPI
-          totalEnrollments: myEnrollments.length,     // KPI
-          totalRevenue,                              // KPI
-          recentEnrollments: myEnrollments.slice(0, 5), // Recent activity
+          courses,                                              // List of taught courses
+          totalCourses: courseStats.total_courses,              // KPI
+          totalStudents: courseStats.unique_students,           // KPI
+          totalEnrollments: courseStats.total_enrollments,      // KPI
+          totalRevenue: Number(courseStats.total_revenue) || 0, // KPI
+          recentEnrollments: courseStats.recent_enrollments,    // Recent activity
         });
       } catch (err) {
         console.error("Instructor overview fetch error:", err);
@@ -387,7 +328,7 @@ function InstructorOverview() {
               <div key={e.id} className="flex items-center justify-between py-2 border-b border-gray-100 dark:border-gray-700 last:border-0">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{e.student_email || "Student"}</p>
-                  <p className="text-xs text-gray-500">{e.course_details?.title}</p>
+                  <p className="text-xs text-gray-500">{e.course_title}</p>
                 </div>
                 {/* Enrollment date */}
                 <span className="text-xs text-gray-500">

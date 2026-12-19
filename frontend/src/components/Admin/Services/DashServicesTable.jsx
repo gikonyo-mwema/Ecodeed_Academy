@@ -17,7 +17,6 @@
  * - Pagination for large datasets
  * 
  * Modal Operations:
- * - ServiceFormModal: Create/edit services
  * - DeleteModal: Confirm service deletion
  * - PreviewModal: View service before publishing
  * - VersionHistoryModal: Track version changes

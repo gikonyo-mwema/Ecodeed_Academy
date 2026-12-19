@@ -1,3 +1,4 @@
+import html as html_lib
 import math
 import re
 import uuid
@@ -24,21 +25,61 @@ ALLOWED_ATTRIBUTES = {
     "*": {"class", "style", "id"},
     "a": {"href", "title", "target"},
     "img": {"src", "alt", "width", "height", "loading", "data-cloudinary-id"},
-    "iframe": {"src", "width", "height", "frameborder", "allowfullscreen"},
+    "iframe": {"src", "width", "height", "frameborder", "allowfullscreen", "allow"},
     "source": {"src", "type"},
     "video": {"src", "controls", "width", "height"},
     "td": {"colspan", "rowspan"},
     "th": {"colspan", "rowspan"},
     "span": {"style"},
+    # TipTap parses these blocks back by their data-* markers
+    # (`div[data-callout-type]`, `div[data-youtube-video] iframe`).
+    # Without them the editor silently drops callouts and videos on re-edit.
+    "div": {"data-callout-type", "data-youtube-video"},
 }
+
+# Video embeds the editor can insert. Any other iframe source is dropped.
+ALLOWED_IFRAME_PREFIXES = (
+    "https://www.youtube.com/embed/",
+    "https://www.youtube-nocookie.com/embed/",
+    "https://player.vimeo.com/video/",
+)
+CALLOUT_TYPES = {"info", "warning", "success", "danger"}
+
+
+def _filter_attribute(element, attribute, value):
+    """nh3 attribute_filter: return the value to keep it, None to drop it."""
+    if element == "iframe" and attribute == "src":
+        return value if value.startswith(ALLOWED_IFRAME_PREFIXES) else None
+    if attribute == "data-callout-type":
+        return value if value in CALLOUT_TYPES else "info"
+    return value
+
+
+def sanitize_post_html(html: str) -> str:
+    """Server-side XSS sanitization for rich post content."""
+    return nh3.clean(
+        html,
+        tags=ALLOWED_TAGS,
+        attributes=ALLOWED_ATTRIBUTES,
+        attribute_filter=_filter_attribute,
+    )
 
 # Tag displayed on hover in admin
 TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
 
+IMG_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc=["']([^"']+)["']""", re.IGNORECASE)
+
+
 def _strip_html(html: str) -> str:
-    """Remove all HTML tags and collapse whitespace."""
-    return TAG_STRIP_RE.sub(" ", html).strip()
+    """Plain text from HTML: drop tags, decode entities, collapse whitespace."""
+    return " ".join(html_lib.unescape(TAG_STRIP_RE.sub(" ", html)).split())
+
+
+def _first_image(html: str) -> str:
+    """URL of the first <img> in the content, or ""."""
+    match = IMG_SRC_RE.search(html or "")
+    return html_lib.unescape(match.group(1)) if match else ""
 
 
 def _compute_reading_time(html: str) -> int:
@@ -119,12 +160,13 @@ class Post(models.Model):
     Industry-standard blog post model.
 
     Key improvements over the original:
-    - Category as ForeignKey (admin-manageable) with backward-compat CharField
+    - Category as ForeignKey (admin-manageable); the API exposes its slug
     - Tags (ManyToMany) for multi-classification
     - Draft / Published / Scheduled workflow via `status` + `published_at`
     - SEO fields: meta_title, meta_description, canonical_url
     - Social images: og_image, twitter_image
-    - Server-side excerpt & reading_time computed on save
+    - Server-side excerpt, reading_time and card thumbnail computed on save
+    - Slug follows the title until first publish, then stays put
     - HTML sanitization on save via nh3
     - Featured flag for homepage pinning
     """
@@ -145,15 +187,15 @@ class Post(models.Model):
     slug = models.SlugField(unique=True, max_length=255, blank=True)
     image = models.URLField(max_length=1000, blank=True, null=True,
                             help_text="Primary featured image URL")
+    thumbnail = models.URLField(
+        max_length=1000, blank=True, default="", editable=False,
+        help_text="Card image: the featured image, else the first image in the content (computed on save).",
+    )
 
     # --- Classification ---
-    # Keep the old CharField for backward compatibility during migration;
-    # new code should use the FK.  We'll populate the FK from the CharField
-    # in a data migration or on save.
-    category = models.CharField(max_length=100, default="uncategorized")
-    category_fk = models.ForeignKey(
+    category = models.ForeignKey(
         Category, on_delete=models.SET_NULL, null=True, blank=True,
-        related_name="posts", verbose_name="Category",
+        related_name="posts",
     )
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
 
@@ -200,7 +242,7 @@ class Post(models.Model):
 
     # --- Relations ---
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="posts",
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="posts",
     )
     likes = models.ManyToManyField(
         settings.AUTH_USER_MODEL, related_name="liked_posts", blank=True,
@@ -230,8 +272,19 @@ class Post(models.Model):
 
     # ------------------------------------------------------------------
     # Save: slug, sanitization, excerpt, reading_time, published_at
+    #
+    # Callers clear `slug` to have it regenerated from the title (the API
+    # does this for posts that were never published).
     # ------------------------------------------------------------------
     def save(self, *args, **kwargs):
+        # Was the stored excerpt auto-generated? Then it should keep
+        # following the content; a hand-written excerpt is left alone.
+        excerpt_was_auto = False
+        if self.pk and self.content:
+            previous = Post.objects.filter(pk=self.pk).values("content", "excerpt").first()
+            if previous and self.excerpt == previous["excerpt"]:
+                excerpt_was_auto = previous["excerpt"] == _generate_excerpt(previous["content"] or "")
+
         # 1. Generate unique slug
         if not self.slug:
             base_slug = slugify(self.title)
@@ -246,15 +299,14 @@ class Post(models.Model):
 
         # 2. Sanitize HTML content (server-side XSS prevention)
         if self.content:
-            self.content = nh3.clean(
-                self.content,
-                tags=ALLOWED_TAGS,
-                attributes=ALLOWED_ATTRIBUTES,
-            )
+            self.content = sanitize_post_html(self.content)
 
-        # 3. Auto-generate excerpt from content if not provided
-        if not self.excerpt and self.content:
+        # 3. Auto-generate excerpt from content if blank or still automatic
+        if self.content and (not self.excerpt or excerpt_was_auto):
             self.excerpt = _generate_excerpt(self.content)
+
+        # 3b. Card thumbnail
+        self.thumbnail = self.image or _first_image(self.content)
 
         # 4. Compute reading time
         if self.content:

@@ -6,6 +6,7 @@ Models:
       double opt-in support, source tracking, and unique unsubscribe tokens.
     - ContactMessage: Stores contact form submissions from the website.
     - EmailCampaign: Tracks broadcast emails sent by admins/instructors.
+    - MarketingOptOut: Addresses excluded from every broadcast.
 """
 
 import uuid
@@ -110,6 +111,7 @@ class EmailCampaign(models.Model):
         SCHEDULED = 'scheduled', 'Scheduled'
         SENDING = 'sending', 'Sending'
         SENT = 'sent', 'Sent'
+        PARTIALLY_SENT = 'partially_sent', 'Partially Sent'
         FAILED = 'failed', 'Failed'
         APPROVAL_REQUIRED = 'approval_required', 'Approval Required'
         CANCELLED = 'cancelled', 'Cancelled'
@@ -121,6 +123,11 @@ class EmailCampaign(models.Model):
         default=list,
         blank=True,
         help_text='Email addresses for a specific-recipient campaign.',
+    )
+    is_course_update = models.BooleanField(
+        default=False,
+        help_text='Instructor update to enrolled students: a service email that '
+                  'marketing opt-outs do not block.',
     )
     lead_status = models.CharField(max_length=20, blank=True, default='')
     lead_course_id = models.PositiveIntegerField(null=True, blank=True)
@@ -257,3 +264,23 @@ class Announcement(models.Model):
     def __str__(self):
         status = '✅' if self.is_active else '❌'
         return f"{status} {self.text[:60]}"
+
+
+class MarketingOptOut(models.Model):
+    """
+    An address that unsubscribed from marketing email.
+
+    Every broadcast audience (users, students, leads, subscribers, hand-typed
+    lists) excludes these addresses. Re-confirming a newsletter subscription
+    removes the row.
+    """
+
+    email = models.EmailField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Marketing Opt-Out'
+        verbose_name_plural = 'Marketing Opt-Outs'
+
+    def __str__(self):
+        return self.email

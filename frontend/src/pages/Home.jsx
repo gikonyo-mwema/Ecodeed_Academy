@@ -46,6 +46,7 @@ export default function Home() {
   // Posts and pagination state
   const [posts, setPosts] = useState([]);
   const [trendingPosts, setTrendingPosts] = useState([]);
+  const [featuredPosts, setFeaturedPosts] = useState([]);
   const location = useLocation();
   const [showWelcome, setShowWelcome] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -113,20 +114,6 @@ export default function Home() {
 
       } catch (err) {
         setError(err.message || 'Failed to load posts');
-        
-        // Development fallback for testing
-        if (import.meta.env.DEV) {
-          setPosts([{
-            id: 'dev_fallback_1',
-            title: 'Sample Post (Dev Fallback)',
-            content: 'This is sample data because the API failed',
-            category: 'uncategorized',
-            image: 'https://res.cloudinary.com/demo/image/upload/v1626283631/sample.jpg',
-            createdAt: new Date().toISOString(),
-            slug: 'sample-post-dev-fallback'
-          }]);
-          setTotalPages(1);
-        }
       } finally {
         setLoading(false);
       }
@@ -150,18 +137,23 @@ export default function Home() {
     };
 
     fetchTrendingPosts();
+
+    // Posts marked "Featured" in the editor
+    apiFetch('/api/v1/posts/?featured=1&limit=3')
+      .then((data) => setFeaturedPosts(data.posts || []))
+      .catch(() => {});
   }, []);
 
   /**
-   * Effect to fetch categories
-   * Fetches from dedicated categories endpoint and refreshes every 60 seconds
+   * Effect to fetch categories (those with published posts, most posts first)
    */
   useEffect(() => {
     const fetchCategories = async () => {
       try {
-        const catData = await apiFetch('/api/v1/categories/?limit=10');
+        const catData = await apiFetch('/api/v1/categories/?limit=50');
         const catList = catData.results || catData || [];
-        const sorted = [...catList]
+        const sorted = catList
+          .filter((c) => (c.post_count || 0) > 0)
           .sort((a, b) => (b.post_count || 0) - (a.post_count || 0))
           .slice(0, 10);
         setCategories(sorted.map(c => ({ name: c.name, slug: c.slug, count: c.post_count || 0 })));
@@ -171,11 +163,6 @@ export default function Home() {
     };
 
     fetchCategories();
-    
-    // Refresh categories every 60 seconds to show new categories
-    const interval = setInterval(fetchCategories, 60000);
-    
-    return () => clearInterval(interval);
   }, []);
 
   const renderPostGrid = () => {
@@ -274,6 +261,17 @@ export default function Home() {
               </p>
             </div>
           )}
+          {currentPage === 1 && featuredPosts.length > 0 && (
+            <section className="mb-10" aria-labelledby="featured-heading">
+              <h2 id="featured-heading" className="text-2xl font-bold mb-4 text-gray-900 dark:text-white">Featured</h2>
+              <div className={`grid gap-6 grid-cols-1 ${featuredPosts.length > 1 ? 'md:grid-cols-2' : ''} ${featuredPosts.length > 2 ? 'lg:grid-cols-3' : ''}`}>
+                {featuredPosts.map((post) => (
+                  <PostCard key={post._id} post={post} isCompact={featuredPosts.length > 2} />
+                ))}
+              </div>
+            </section>
+          )}
+
           <h1 className="text-3xl font-bold mb-6 text-gray-900 dark:text-white">Latest Articles</h1>
           
           {renderPostGrid()}
@@ -304,10 +302,10 @@ export default function Home() {
             </div>
           )}
 
-          {/* Trending Posts Section */}
+          {/* Most-read posts (all-time views) */}
           {trendingPosts.length > 0 && (
             <div className="mt-12">
-              <h2 className="text-2xl font-bold mb-6 text-gray-900 dark:text-white">🔥 Trending Posts</h2>
+              <h2 className="text-2xl font-bold mb-6 text-gray-900 dark:text-white">Popular posts</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {trendingPosts.slice(0, 6).map((post) => (
                   <Link
@@ -320,7 +318,7 @@ export default function Home() {
                     </h4>
                     <div className="flex items-center text-xs text-gray-500 dark:text-gray-400">
                       <HiClock className="w-3 h-3 mr-1" />
-                      <span>{new Date(post.createdAt || post.created_at || post.published_at).toLocaleDateString()}</span>
+                      <time dateTime={post.publishedAt}>{new Date(post.publishedAt || post.createdAt).toLocaleDateString()}</time>
                     </div>
                   </Link>
                 ))}

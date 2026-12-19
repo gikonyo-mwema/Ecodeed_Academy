@@ -33,8 +33,9 @@ export default function CourseWeeksView({ course, onBack, onWeekSelect }) {
   const [expandedWeek, setExpandedWeek] = useState(null);
   const [error, setError] = useState(null);
   const [visitedWeeks, setVisitedWeeks] = useState(new Set());
-  const [fetchCount, setFetchCount] = useState(0);
 
+  // StudentDashboard unmounts this view while a week is open, so returning
+  // from WeekLessonView remounts it and this effect fetches fresh data.
   useEffect(() => {
     const fetchWeeks = async () => {
       if (!course) return;
@@ -60,12 +61,7 @@ export default function CourseWeeksView({ course, onBack, onWeekSelect }) {
       }
     };
     fetchWeeks();
-  }, [course, fetchCount]);
-
-  // Re-fetch weeks data each time the component becomes visible (e.g. returning from WeekLessonView)
-  useEffect(() => {
-    setFetchCount((c) => c + 1);
-  }, []);
+  }, [course]);
 
   const toggleWeek = (weekId) => {
     setExpandedWeek(expandedWeek === weekId ? null : weekId);

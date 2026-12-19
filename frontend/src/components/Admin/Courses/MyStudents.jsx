@@ -9,10 +9,11 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Table, Badge, TextInput, Select } from 'flowbite-react';
-import { HiSearch } from 'react-icons/hi';
+import { Table, Badge, TextInput, Select, Button } from 'flowbite-react';
+import { HiSearch, HiMail } from 'react-icons/hi';
 import { useSelector } from 'react-redux';
 import { apiFetch } from '../../../utils/api';
+import MessageStudents from './MessageStudents';
 
 export default function MyStudents() {
   const { currentUser } = useSelector((state) => state.user);
@@ -21,6 +22,7 @@ export default function MyStudents() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterCourse, setFilterCourse] = useState('');
+  const [showMessage, setShowMessage] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -66,10 +68,27 @@ export default function MyStudents() {
 
   return (
     <div className="p-3 md:mx-auto max-w-6xl">
-      <h2 className="text-2xl font-semibold text-gray-900 dark:text-white mb-1">My Students</h2>
-      <p className="text-sm text-gray-500 mb-5">
-        {uniqueStudents} unique student{uniqueStudents !== 1 ? 's' : ''} across {courses.length} course{courses.length !== 1 ? 's' : ''}
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div>
+          <h2 className="text-2xl font-semibold text-gray-900 dark:text-white mb-1">My Students</h2>
+          <p className="text-sm text-gray-500">
+            {uniqueStudents} unique student{uniqueStudents !== 1 ? 's' : ''} across {courses.length} course{courses.length !== 1 ? 's' : ''}
+          </p>
+        </div>
+        {courses.length > 0 && (
+          <Button color="green" onClick={() => setShowMessage(true)}>
+            <HiMail className="mr-2 h-5 w-5" />
+            Message students
+          </Button>
+        )}
+      </div>
+
+      <MessageStudents
+        show={showMessage}
+        onClose={() => setShowMessage(false)}
+        courses={courses}
+        initialCourseId={filterCourse}
+      />
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 mb-4">

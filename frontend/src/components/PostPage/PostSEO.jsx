@@ -21,7 +21,7 @@ function getAuthorName(post) {
   if (!u) return 'Ecodeed';
   const first = u.firstName || u.first_name || '';
   const last = u.lastName || u.last_name || '';
-  return `${first} ${last}`.trim() || u.username || 'Ecodeed';
+  return `${first} ${last}`.trim() || u.displayName || 'Ecodeed';
 }
 
 export default function PostSEO({ post }) {
@@ -48,7 +48,6 @@ export default function PostSEO({ post }) {
     author: {
       '@type': 'Person',
       name: authorName,
-      url: post.user?._id ? `${SITE_URL}/user/${post.user._id}` : undefined,
     },
     publisher: {
       '@type': 'Organization',
@@ -63,7 +62,7 @@ export default function PostSEO({ post }) {
       '@id': canonical,
     },
     wordCount: post.content ? post.content.replace(/<[^>]+>/g, ' ').split(/\s+/).length : undefined,
-    articleSection: post.category || undefined,
+    articleSection: post.category_detail?.name || undefined,
   };
 
   return (
@@ -83,7 +82,7 @@ export default function PostSEO({ post }) {
       <meta property="article:published_time" content={publishedAt} />
       {updatedAt && <meta property="article:modified_time" content={updatedAt} />}
       <meta property="article:author" content={authorName} />
-      {post.category && <meta property="article:section" content={post.category} />}
+      {post.category_detail?.name && <meta property="article:section" content={post.category_detail.name} />}
 
       {/* Twitter Card */}
       <meta name="twitter:card" content="summary_large_image" />

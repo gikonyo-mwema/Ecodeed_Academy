@@ -75,7 +75,7 @@ class Command(BaseCommand):
 <p>The Nairobi River can flow clear again, but only if we treat pollution as a crime against nature and humanity, rather than an unavoidable byproduct of development.</p>""",
                 "image": "https://images.unsplash.com/photo-1584339440033-8f9cd98ebf1a?w=1920&q=80",
                 "og_image": "https://images.unsplash.com/photo-1589519160732-57fc498494f8?w=1200&q=80",
-                "category_fk": category_pollution,
+                "category": category_pollution,
             },
             {
                 "title": "NEMA and the Tightrope: Balancing Kenya's Development with Environmental Regulation",
@@ -102,7 +102,7 @@ class Command(BaseCommand):
 <p>Development is essential, but development that destroys the environment is self-defeating. Strong, uncompromised regulation is not an enemy of progress; it is its guardian.</p>""",
                 "image": "https://images.unsplash.com/photo-1559807477-16d51f379a7c?w=1920&q=80",
                 "og_image": "https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?w=1200&q=80",
-                "category_fk": category_regulation,
+                "category": category_regulation,
             },
             {
                 "title": "The Mau Forest Complex: A Battle for Kenya's Greatest Water Tower",
@@ -131,7 +131,7 @@ class Command(BaseCommand):
 <p>The Mau Forest cannot be recovered overnight, but with sustained political will and ecological wisdom, we can secure Kenya's water towers for generations to come.</p>""",
                 "image": "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=1920&q=80",
                 "og_image": "https://images.unsplash.com/photo-1500226783826-36b0f6b6b7cf?w=1200&q=80",
-                "category_fk": category_forestry,
+                "category": category_forestry,
             },
             {
                 "title": "Building on Wetlands: The Cost of Riparian Encroachment in Kenya's Urban Centers",
@@ -160,7 +160,7 @@ class Command(BaseCommand):
 <p>We cannot build our way out of nature. Respecting the boundaries of our water bodies is not just a legal requirement; it is a matter of life and death.</p>""",
                 "image": "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=1920&q=80",
                 "og_image": "https://images.unsplash.com/photo-1556075798-4825dfaaf498?w=1200&q=80",
-                "category_fk": category_encroachment,
+                "category": category_encroachment,
             },
             {
                 "title": "Environmental Governance in Kenya: Is Devolution Failing Mother Nature?",
@@ -189,7 +189,7 @@ class Command(BaseCommand):
 <p>Devolution has given Kenyans a voice in how their environment is managed, but that voice is being drowned out by cartels and political interests. It is time to reclaim our environmental governance for the people and the planet.</p>""",
                 "image": "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=1920&q=80",
                 "og_image": "https://images.unsplash.com/photo-1552664730-d307ca884978?w=1200&q=80",
-                "category_fk": category_governance,
+                "category": category_governance,
             },
         ]
 
@@ -202,8 +202,7 @@ class Command(BaseCommand):
                     "content": post_data["content"],
                     "image": post_data["image"],
                     "og_image": post_data["og_image"],
-                    "category": post_data["category_fk"].name,
-                    "category_fk": post_data["category_fk"],
+                    "category": post_data["category"],
                     "user": admin_user,
                     "status": Post.Status.PUBLISHED,
                     "featured": created_count < 2,  # Feature first 2 posts

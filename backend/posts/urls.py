@@ -10,29 +10,29 @@ ENDPOINTS
 ═══════════════════════════════════════════════════════════════════════════════
 
 Posts:
-  GET    /posts/                    - List published posts (paginated)
-  POST   /posts/                    - Create post (admin)
-  GET    /posts/{id}/               - Get post details
-  PUT    /posts/{id}/               - Update post (admin/author)
-  DELETE /posts/{id}/               - Delete post (admin/author)
-  GET    /posts/stats/              - Admin dashboard stats
-  GET    /posts/trending/           - Top posts by views
-  GET    /posts/{id}/recommended/   - Get recommended posts (same category)
-  POST   /posts/{id}/like/          - Like/unlike post
+  GET    /posts/                          - List (published; staff + ?showAll=1 for all)
+  POST   /posts/                          - Create (admin; draft by default)
+  GET    /posts/{id}/                     - One post (staff: any status)
+  PUT    /posts/{id}/                     - Update (admin)
+  PATCH  /posts/{id}/                     - Partial update, e.g. {status} (admin)
+  DELETE /posts/{id}/                     - Delete (admin)
+  GET    /posts/by-slug/{slug}/           - Post page data (staff: any status)
+  POST   /posts/{id}/view/                - Count a read (de-duplicated)
+  POST   /posts/{id}/like/                - Like / unlike (signed in)
+  GET    /posts/trending/                 - Most-read posts
+  GET    /posts/recommended/{id}/         - Related posts (same category first)
+  GET    /posts/search-suggestions/?q=    - Title autocomplete
 
-Categories:
-  GET    /categories/               - List all categories (public)
-  POST   /categories/               - Create category (admin)
-  GET    /categories/{id}/          - Get category details
-  PUT    /categories/{id}/          - Update category (admin)
-  DELETE /categories/{id}/          - Delete category (admin)
-
-Tags:
-  GET    /tags/                     - List all tags (read-only)
-  GET    /tags/{id}/                - Get tag details
+Categories / Tags (lookup by slug; write = admin):
+  GET    /categories/   /tags/            - List with published post counts
+  POST   /categories/   /tags/            - Create
+  GET/PUT/PATCH/DELETE /categories/{slug}/  /tags/{slug}/
 
 Images:
-  POST   /upload/upload             - Upload post image
+  POST   /upload/upload                   - Upload an image (staff, admins, mentors)
+
+Link previews (config/urls.py):
+  GET    /share/post/{slug}/              - og:/twitter: tags for social bots
 
 ═══════════════════════════════════════════════════════════════════════════════
 """

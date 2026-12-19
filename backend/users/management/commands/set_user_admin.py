@@ -2,11 +2,14 @@
 Management command to set a user's role as admin.
 
 Usage:
-  python manage.py set_user_admin <email> [--staff] [--superuser]
+  python manage.py set_user_admin <email> [--superuser]
+
+Admin access comes from is_staff, so it is always set. --staff is still
+accepted so older scripts keep working.
   
 Examples:
   python manage.py set_user_admin admin@ecodeed.com
-  python manage.py set_user_admin admin@ecodeed.com --staff --superuser
+  python manage.py set_user_admin admin@ecodeed.com --superuser
 """
 
 from django.core.management.base import BaseCommand, CommandError
@@ -25,7 +28,7 @@ class Command(BaseCommand):
         parser.add_argument(
             '--staff',
             action='store_true',
-            help='Also set is_staff=True (Django admin access)'
+            help='No-op: is_staff is always set (kept for older scripts)'
         )
         parser.add_argument(
             '--superuser',
@@ -43,10 +46,7 @@ class Command(BaseCommand):
 
         # Set user as admin
         user.user_type = CustomUser.UserType.ADMIN
-        
-        if options['staff']:
-            user.is_staff = True
-            self.stdout.write(self.style.SUCCESS('✓ Set is_staff=True'))
+        user.is_staff = True
         
         if options['superuser']:
             user.is_superuser = True

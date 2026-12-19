@@ -8,24 +8,11 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { FiList } from 'react-icons/fi';
+import { extractHeadings } from '../../utils/headings';
 
-/**
- * Parse headings from HTML string.
- * Returns an array of { id, text, level } objects.
- */
+/** h2/h3 headings, with the same ids PostContent gives them. */
 function parseHeadings(html) {
-  if (!html) return [];
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
-  const headings = doc.querySelectorAll('h2, h3');
-  return Array.from(headings).map((el, i) => {
-    const id = el.id || `heading-${i}`;
-    return {
-      id,
-      text: el.textContent.trim(),
-      level: parseInt(el.tagName[1], 10), // 2 or 3
-    };
-  });
+  return extractHeadings(html).filter((h) => h.level === 2 || h.level === 3);
 }
 
 export default function TableOfContents({ contentHtml, className = '' }) {

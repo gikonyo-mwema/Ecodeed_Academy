@@ -1,3 +1,7 @@
+import csv
+import re
+
+from django.http import HttpResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -13,11 +17,17 @@ class LeadPermission(BasePermission):
         if request.method == 'POST':
             return True
         user = request.user
-        return bool(
-            user
-            and user.is_authenticated
-            and (user.is_staff or user.is_superuser or user.is_admin)
-        )
+        return bool(user and user.is_authenticated and user.is_staff)
+
+
+def _csv_safe(value):
+    """Stop spreadsheet apps treating user-typed text as a formula."""
+    value = '' if value is None else str(value)
+    risky = value[:1] in ('=', '@') or (
+        # +/- are fine in phone numbers like "+254 712 345678"
+        value[:1] in ('+', '-') and not re.fullmatch(r'[+\-][\d\s()\-]*', value)
+    )
+    return f"'{value}" if risky else value
 
 
 class LeadViewSet(viewsets.ModelViewSet):
@@ -111,6 +121,26 @@ class LeadViewSet(viewsets.ModelViewSet):
         )
         serializer = self.get_serializer(leads, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def export(self, request):
+        """
+        Download every lead matching the current search/status filters as CSV.
+
+        GET /api/v1/leads/export/?search=...&conversion_status=...
+        """
+        leads = self.filter_queryset(self.get_queryset())
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = 'attachment; filename="ecodeed-leads.csv"'
+        response.write('\ufeff')  # BOM so Excel reads UTF-8
+        writer = csv.writer(response)
+        writer.writerow(['Email', 'Phone', 'Course', 'Status', 'Marketing consent', 'Created'])
+        for lead in leads.iterator():
+            writer.writerow([_csv_safe(value) for value in (
+                lead.email, lead.phone, lead.course_title, lead.get_conversion_status_display(),
+                'Yes' if lead.marketing_consent else 'No', lead.created_at.isoformat(),
+            )])
+        return response
 
     @action(detail=False, methods=['get'])
     def stats(self, request):

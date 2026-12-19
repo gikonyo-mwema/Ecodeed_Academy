@@ -3,6 +3,15 @@
 from django.db import migrations
 
 
+def convert_to_utf8mb4(apps, schema_editor):
+    # MySQL-only statement; skipped on SQLite so the test suite can migrate.
+    if schema_editor.connection.vendor != 'mysql':
+        return
+    schema_editor.execute(
+        "ALTER TABLE services_service CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    )
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,7 +19,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(
-            "ALTER TABLE services_service CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-        ),
+        migrations.RunPython(convert_to_utf8mb4, migrations.RunPython.noop),
     ]

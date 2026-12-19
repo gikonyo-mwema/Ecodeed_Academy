@@ -193,10 +193,10 @@ export const CreateCourse = () => {
     return () => clearInterval(interval);
   }, [formData, saveStatus]);
 
-  const handleSubmit = async (e, { isLive = true } = {}) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (hasCriticalErrors) {
-      setError('Please resolve required field errors before publishing.');
+      setError('Please resolve required field errors before saving.');
       return;
     }
     setSaveStatus('saving');
@@ -220,7 +220,9 @@ export const CreateCourse = () => {
         pacing_type: formData.pacingType || 'self_paced',
         target_audience: formData.targetAudience || [],
         price: Number(formData.price) || 0,
-        status: isLive ? 'LIVE' : 'DRAFT',
+        // New courses start as drafts; publish from the Courses list once
+        // content and pricing are checked (previously every save went live).
+        status: 'DRAFT',
         icon_name: formData.iconName,
       };
 
@@ -369,7 +371,7 @@ export const CreateCourse = () => {
             {saveStatus === 'success' && (
               <div className="flex items-center text-green-600 dark:text-green-200 text-xs">
                 <HiCheckCircle className="w-4 h-4 mr-1.5" />
-                <span className="font-medium">Saved!</span>
+                <span className="font-medium">Saved as draft — publish it from the Courses list.</span>
               </div>
             )}
 

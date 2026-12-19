@@ -117,12 +117,15 @@ Error Handling:
 ═══════════════════════════════════════════════════════════════════════════════
 """
 
+import csv
 import uuid
-from datetime import datetime
 
 import cloudinary.uploader
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db.models import Count, Exists, OuterRef, Q
+from django.http import HttpResponse
+from django.utils import timezone
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -329,12 +332,13 @@ class UserLoginView(APIView):
 # USER PROFILE VIEWS
 # ════════════════════════════════════════════════════════════════════════════════
 
-class UserProfileView(generics.RetrieveUpdateAPIView):
+class UserProfileView(generics.RetrieveUpdateDestroyAPIView):
     """
     GET/RETRIEVE USER PROFILE ENDPOINT
     
     GET /api/v1/auth/profile/
     PUT /api/v1/auth/profile/
+    DELETE /api/v1/auth/profile/  (delete own account; not for admins)
     
     Get the authenticated user's profile information.
     
@@ -375,6 +379,21 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         """Always return the authenticated user's profile"""
         return self.request.user
+
+    def destroy(self, request, *args, **kwargs):
+        """
+        Delete your own account. Posts and comments are kept (author shown as
+        "Ecodeed member"). Admins can't do this, so the platform can't lose
+        its last admin; another admin must remove their role first.
+        """
+        user = request.user
+        if user.is_staff or user.is_superuser:
+            return Response(
+                {'message': "Admin accounts can't be deleted here. Ask another admin to remove your admin role first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class UserProfileUpdateView(generics.UpdateAPIView):
@@ -702,21 +721,49 @@ class LogoutView(APIView):
 # ADMIN USER MANAGEMENT VIEWSET
 # ════════════════════════════════════════════════════════════════════════════════
 
-class UserViewSet(viewsets.ModelViewSet):
+def _csv_safe(value):
+    """Stop spreadsheet apps treating user-typed text as a formula."""
+    value = '' if value is None else str(value)
+    return f"'{value}" if value[:1] in ('=', '+', '-', '@') else value
+
+
+def _protected_target_error(request, target):
+    """
+    Return a 400 Response if *target* can't be changed by this admin, else None.
+
+    Admins can't change their own account here (so the last admin can never
+    remove themselves), and superusers (site owners) are managed only in
+    Django admin.
+    """
+    if target.pk == request.user.pk:
+        return Response(
+            {'message': "You can't change your own account from the dashboard."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if target.is_superuser:
+        return Response(
+            {'message': 'Site owner accounts can only be changed in Django admin.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return None
+
+
+class UserViewSet(viewsets.ReadOnlyModelViewSet):
     """
     ADMIN USER MANAGEMENT VIEWSET
-    
+
     GET    /api/v1/auth/users/                 - List all users
-    POST   /api/v1/auth/users/                 - Create new user (admin only)
     GET    /api/v1/auth/users/{id}/            - Get user detail
-    PUT    /api/v1/auth/users/{id}/            - Update user (admin only)
-    DELETE /api/v1/auth/users/{id}/            - Delete user (admin only)
-    
+
     Custom Actions:
-      GET    /api/v1/auth/users/getUsers/          - List with pagination + stats
-      DELETE /api/v1/auth/users/{id}/deleteUser/   - Legacy delete endpoint
-      PATCH  /api/v1/auth/users/{id}/updateRole/   - Change user role
-    
+      GET    /api/v1/auth/users/getUsers          - List with pagination + stats
+      DELETE /api/v1/auth/users/delete/{id}       - Delete user (content is kept)
+      PATCH  /api/v1/auth/users/updateRole/{id}   - Change user role
+      PATCH  /api/v1/auth/users/setActive/{id}    - Deactivate / reactivate
+
+    Writes go only through the guarded actions above; an admin can't change
+    their own account or a superuser's.
+
     Permissions:
       - Restricted to admin/staff users only (IsAdminUser)
       - All operations require staff/superuser status
@@ -736,164 +783,146 @@ class UserViewSet(viewsets.ModelViewSet):
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAdminUser]
 
+    ROLE_FILTERS = ('admins', 'instructors', 'students', 'readers')
+
+    @staticmethod
+    def _with_has_enrollments(queryset):
+        """Annotate has_enrollments so serializing rows needs no extra queries."""
+        from courses.models import Enrollment
+        return queryset.annotate(
+            has_enrollments=Exists(Enrollment.objects.filter(user=OuterRef('pk'))),
+        )
+
+    @staticmethod
+    def _role_q(role):
+        """Q for one dashboard role. Each user is in exactly one role."""
+        from courses.models import Enrollment
+        enrolled = Q(pk__in=Enrollment.objects.values('user_id'))
+        admin = Q(is_staff=True) | Q(is_superuser=True)
+        mentor = Q(user_type=User.UserType.MENTOR)
+        return {
+            'admins': admin,
+            'instructors': mentor & ~admin,
+            'students': enrolled & ~mentor & ~admin,
+            'readers': ~enrolled & ~mentor & ~admin,
+        }[role]
+
+    def _filtered_users(self, request):
+        """Apply ?search= (email or name) and ?role= to all users."""
+        queryset = User.objects.all()
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            queryset = queryset.filter(
+                Q(email__icontains=search) | Q(first_name__icontains=search) | Q(last_name__icontains=search)
+            )
+        role = request.query_params.get('role')
+        if role in self.ROLE_FILTERS:
+            queryset = queryset.filter(self._role_q(role))
+        return queryset
+
     @action(detail=False, methods=['get'])
     def getUsers(self, request):
         """
-        GET /api/v1/auth/users/getUsers/
-        
-        List users with pagination, filtering, and statistics.
-        Used by Admin Dashboard to display user list.
-        
-        Query Parameters:
-          startIndex (int): Pagination start (default: 0)
-            - Example: startIndex=0 (first user)
-            - Example: startIndex=10 (11th user)
-          
-          limit (int): Number of results per page (default: 9, max: 100)
-            - Example: limit=20 (get 20 users per page)
-            - Capped at 100 to prevent large result sets
-          
-          page (int): Alternative pagination (for compatibility)
-            - Overrides startIndex if provided
-            - Example: page=2 with limit=10 = startIndex=10
-          
-          sort (str): Sort order (default: 'desc')
-            - 'desc': Newest users first (ordered by date_joined DESC)
-            - 'asc': Oldest users first (ordered by date_joined ASC)
-        
-        Response (200 OK):
-          {
-            "users": [
-              {
-                "id": 1,
-                "email": "john@example.com",
-                "first_name": "John",
-                "is_admin": true,
-                "is_instructor": false,
-                "date_joined": "2024-01-15T09:00:00Z",
-                ...
-              },
-              ...
-            ],
-            "totalUsers": 250,
-            "lastMonthUsers": 15
-          }
-        
-        Pagination Examples:
-          # Get first 10 users
-          GET /api/v1/auth/users/getUsers/?limit=10
-          
-          # Get users 20-29
-          GET /api/v1/auth/users/getUsers/?startIndex=20&limit=10
-          
-          # Get page 3 (with default limit 9)
-          GET /api/v1/auth/users/getUsers/?page=3
-          
-          # Get users oldest first
-          GET /api/v1/auth/users/getUsers/?sort=asc&limit=10
-        
-        Dashboard Integration:
-          - Loads initial 9 users (default limit)
-          - "Load More" button increments startIndex by 9
-          - Shows "15 new users this month" statistic
-          - Sorts newest users first by default
-        
-        Security:
-          - Requires admin/staff permission
-          - Returns 403 Forbidden if not authenticated
-          - Invalid pagination params return 400 Bad Request
-          
-        Performance:
-          - Limit capped at 100 (prevents expensive queries)
-          - Returns count queries efficiently
-          - Indexes on date_joined for fast sorting
-        """
-        # ── PERMISSION CHECK ──
-        if not request.user.is_superuser and not request.user.is_staff:
-            return Response(
-                {'message': 'Unauthorized'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+        GET /api/v1/auth/users/getUsers?startIndex=0&limit=25&search=&role=
 
-        # ── PAGINATION PARAMETERS ──
+        One page of users (newest first) for the dashboard's Users tab.
+        role: admins | instructors | students | readers (omit for everyone).
+
+        Response:
+          users       - this page
+          totalUsers  - users matching search + role (for "Load more")
+          roleCounts  - {admins, instructors, students, readers} across all users
+          lastMonthUsers - users who joined in the current calendar month
+        """
         try:
             start_index = max(0, int(request.query_params.get('startIndex', 0)))
-            limit = min(100, max(1, int(request.query_params.get('limit', 9))))
+            limit = min(100, max(1, int(request.query_params.get('limit', 25))))
         except (ValueError, TypeError):
-            return Response(
-                {'message': 'Invalid pagination parameters'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'message': 'Invalid pagination parameters'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
-        # ── ALTERNATIVE PAGE PARAMETER ──
-        page = request.query_params.get('page')
-        if page:
-            try:
-                limit_val = min(100, max(1, int(limit) if limit else 5))
-                start_index = max(0, (int(page) - 1) * limit_val)
-            except (ValueError, TypeError):
-                pass
+        order_field = 'date_joined' if request.query_params.get('sort') == 'asc' else '-date_joined'
+        queryset = self._filtered_users(request)
+        page = self._with_has_enrollments(queryset.order_by(order_field))[start_index:start_index + limit]
 
-        # ── SORTING ──
-        sort = request.query_params.get('sort', 'desc')
-        order_field = '-date_joined' if sort == 'desc' else 'date_joined'
-        
-        queryset = self.queryset.order_by(order_field)
-        
-        # ── COUNT & PAGINATION ──
-        total_users = queryset.count()
-        users = queryset[start_index : start_index + limit]
-        
-        serializer = self.get_serializer(users, many=True)
-        
-        # ── MONTHLY STATISTICS ──
-        now = datetime.now()
-        last_month_users = queryset.filter(
-            date_joined__year=now.year,
-            date_joined__month=now.month
-        ).count()
-
-        return Response({
-            'users': serializer.data,
-            'totalUsers': total_users,
-            'lastMonthUsers': last_month_users
+        role_counts = User.objects.aggregate(**{
+            role: Count('pk', filter=self._role_q(role)) for role in self.ROLE_FILTERS
         })
+        month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        return Response({
+            'users': self.get_serializer(page, many=True).data,
+            'totalUsers': queryset.count(),
+            'roleCounts': role_counts,
+            'lastMonthUsers': User.objects.filter(date_joined__gte=month_start).count(),
+        })
+
+    @action(detail=False, methods=['get'])
+    def exportUsers(self, request):
+        """
+        GET /api/v1/auth/users/exportUsers?search=&role=
+
+        CSV of every user matching the filters (not just the loaded page).
+        """
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = 'attachment; filename="users-export.csv"'
+        response.write('\ufeff')  # BOM so Excel reads UTF-8
+        writer = csv.writer(response)
+        writer.writerow(['Date Joined', 'Name', 'Email', 'Role', 'Active'])
+        users = self._with_has_enrollments(self._filtered_users(request)).order_by('-date_joined')
+        for user in users.iterator():
+            if user.is_staff or user.is_superuser:
+                role = 'Admin'
+            elif user.user_type == User.UserType.MENTOR:
+                role = 'Instructor'
+            else:
+                role = 'Student' if user.has_enrollments else 'Reader'
+            writer.writerow([
+                user.date_joined.date().isoformat(),
+                _csv_safe(user.get_full_name()),
+                _csv_safe(user.email),
+                role,
+                'Yes' if user.is_active else 'No',
+            ])
+        return response
 
     @action(detail=True, methods=['delete'])
     def deleteUser(self, request, pk=None):
         """
-        DELETE /api/v1/auth/users/{id}/deleteUser/
-        
-        Delete a user account and all associated data.
-        
-        Permission:
-          - Admin/staff only
-          
-        Response (200 OK):
-          {
-            "message": "User deleted successfully"
-          }
-          
-        Cascade Effects:
-          - Deletes user from database
-          - Deletes all enrollments
-          - Deletes all submissions
-          - Deletes all comments
-          - Deletes all posts
-          
-        Use Cases:
-          - Remove inactive users
-          - Delete spam/abusive accounts
-          - Clean up test accounts
-          
-        Warning:
-          - This is permanent and irreversible
-          - All user data is deleted
-          - Consider deactivating instead of deleting
+        DELETE /api/v1/auth/users/delete/{id}
+
+        Permanently delete an account. Their posts and comments are kept and
+        shown as "Ecodeed member"; enrollments are removed and payments are
+        kept for the books. Prefer setActive (deactivate) for bans.
         """
         user = self.get_object()
+        error = _protected_target_error(request, user)
+        if error:
+            return error
         user.delete()
         return Response({'message': 'User deleted successfully'})
+
+    @action(detail=True, methods=['patch'])
+    def setActive(self, request, pk=None):
+        """
+        PATCH /api/v1/auth/users/setActive/{id}  {"is_active": false|true}
+
+        Deactivate (blocks password, Google and token sign-in) or reactivate
+        an account without touching its data.
+        """
+        user = self.get_object()
+        error = _protected_target_error(request, user)
+        if error:
+            return error
+        is_active = request.data.get('is_active')
+        if not isinstance(is_active, bool):
+            return Response({'message': 'is_active must be true or false.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        user.is_active = is_active
+        user.save(update_fields=['is_active'])
+        return Response({
+            'message': 'User reactivated' if is_active else 'User deactivated',
+            'user': UserSerializer(user).data,
+        })
 
     @action(detail=True, methods=['patch'])
     def updateRole(self, request, pk=None):
@@ -958,6 +987,9 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         
         user = self.get_object()
+        error = _protected_target_error(request, user)
+        if error:
+            return error
         new_role = (request.data.get('user_type') or request.data.get('role') or '').upper()
 
         # Accept 'INSTRUCTOR' as an alias for 'MENTOR' (the stored UserType value).

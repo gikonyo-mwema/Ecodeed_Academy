@@ -113,11 +113,19 @@ class Service(models.Model):
     image = models.URLField(max_length=1000, blank=True, null=True)
     
     icon = models.CharField(max_length=50, blank=True, null=True, help_text="Emoji or icon name")
+
+    # SEO and listing (set from the dashboard's service form)
+    meta_title = models.CharField(max_length=70, blank=True, default='')
+    meta_description = models.CharField(max_length=160, blank=True, default='')
+    is_featured = models.BooleanField(default=False, help_text="Listed first on the Services page")
+    project_types = models.JSONField(default=list, blank=True)  # ["Residential", "Industrial"]
+    examples = models.JSONField(default=list, blank=True)  # ["Project description", ...]
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        ordering = ['-is_featured', '-created_at']
         indexes = [
             models.Index(fields=['is_published']),
             models.Index(fields=['category']),

@@ -127,7 +127,7 @@ export default function PaymentModal({ course, show, onClose, user, onSuccess })
     setLoading(true);
     try {
       // Verify payment with backend (apiFetch adds auth token + correct base URL)
-      const data = await apiFetch('/api/v1/payments/verify', {
+      await apiFetch('/api/v1/payments/verify', {
         method: 'POST',
         body: JSON.stringify({ reference: response.reference }),
       });
@@ -140,7 +140,14 @@ export default function PaymentModal({ course, show, onClose, user, onSuccess })
         resetModal();
       }, 2000);
     } catch (err) {
-      setError(err.message);
+      // The charge already went through at Paystack. Give the student the
+      // reference so support can resolve it (the webhook usually enrols
+      // them automatically within a minute).
+      setError(
+        `${err.message || 'We could not confirm your payment.'} ` +
+        `Payment reference: ${response.reference}. If you are not enrolled within a few minutes, ` +
+        'contact support with this reference.'
+      );
     } finally {
       setLoading(false);
     }

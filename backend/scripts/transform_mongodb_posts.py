@@ -90,7 +90,6 @@ JSON array suitable for Django fixture loading or bulk import:
     "excerpt": "Plain text excerpt",
     "image": "https://example.com/image.jpg",
     "category": "Technology",
-    "category_fk": 3,
     "status": "published",
     "published_at": "2025-09-18T08:15:25+00:00",
     "user": 1,

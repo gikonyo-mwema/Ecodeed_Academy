@@ -132,6 +132,7 @@ from drf_yasg import openapi
 
 from posts.feeds import LatestPostsFeed, LatestPostsAtomFeed, CategoryPostsFeed
 from posts.sitemaps import SITEMAPS
+from posts.share import post_share_preview
 
 # ════════════════════════════════════════════════════════════════════════════════
 # SWAGGER/OPENAPI DOCUMENTATION CONFIGURATION
@@ -204,6 +205,8 @@ urlpatterns = [
     path('feed/rss/category/<slug:slug>/', CategoryPostsFeed(), name='rss-feed-category'),
     path('sitemap.xml', sitemap, {'sitemaps': SITEMAPS}, name='django.contrib.sitemaps.views.sitemap'),
     path('robots.txt', robots_txt, name='robots-txt'),
+    # Link previews (og:/twitter: tags) for social bots; nginx routes them here
+    path('api/v1/share/post/<slug:slug>/', post_share_preview, name='post-share-preview'),
 
     # ──────────────────────────────────────────────────────────────────────────
     # ADMIN INTERFACE

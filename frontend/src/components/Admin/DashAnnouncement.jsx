@@ -12,6 +12,15 @@ import { Button, Table, TextInput, Label, ToggleSwitch, Spinner, Alert, Modal } 
 import { HiPlus, HiPencil, HiTrash, HiSpeakerphone, HiExternalLink } from 'react-icons/hi';
 import { apiFetch } from '../../utils/api';
 
+/** Format an ISO timestamp for a datetime-local input, in the admin's own time zone. */
+const toLocalInputValue = (iso) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+};
+
 export default function DashAnnouncement() {
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -61,7 +70,7 @@ export default function DashAnnouncement() {
       link_url: ann.link_url || ann.linkUrl || '',
       link_label: ann.link_label || ann.linkLabel || '',
       is_active: ann.is_active ?? ann.isActive ?? true,
-      expires_at: (ann.expires_at || ann.expiresAt || '').slice(0, 16),
+      expires_at: toLocalInputValue(ann.expires_at || ann.expiresAt),
     });
     setShowForm(true);
     setSuccess(null);
@@ -76,7 +85,8 @@ export default function DashAnnouncement() {
     try {
       setSaving(true);
       setError(null);
-      const payload = { ...form, expires_at: form.expires_at || null };
+      // The input holds local time; send an explicit UTC instant (the server runs in UTC).
+      const payload = { ...form, expires_at: form.expires_at ? new Date(form.expires_at).toISOString() : null };
 
       if (editing) {
         await apiFetch(`/api/v1/messages/announcements/${editing.id}/`, {

@@ -13,9 +13,8 @@
  * ═══════════════════════════════════════════════════════════════════════════════════
  * 1. String Trimming: Remove leading/trailing whitespace from all string fields
  * 2. Empty Array Filtering: Remove empty strings and falsy values from arrays
- * 3. URL Normalization: Prepend 'https://' to URLs missing protocol
- * 4. Field Normalization: Map 'fullDescription' → 'description' for consistency
- * 5. Step Mapping: Normalize 'step' → 'title' in processSteps array
+ * 3. Field Normalization: Map 'fullDescription' → 'description' for consistency
+ * 4. Step Mapping: Normalize 'step' → 'title' in processSteps array
  *
  * ═══════════════════════════════════════════════════════════════════════════════════
  * PAYLOAD STRUCTURE
@@ -25,10 +24,8 @@
  *   title: string,
  *   description: string,  // or fullDescription (normalized to description)
  *   projectTypes: string[],
- *   tags: string[],
  *   benefits: { title, description }[],
  *   features: { title, description }[],
- *   socialLinks: { platform, url }[],  // URLs auto-formatted with https://
  *   processSteps: { title, description, order }[]
  * }
  *
@@ -36,9 +33,9 @@
  * USAGE EXAMPLES
  * ═══════════════════════════════════════════════════════════════════════════════════
  * import { sanitizeServicePayload } from '@/utils/serviceSanitizer';
- * const formData = { title: '  Service  ', tags: ['', 'tag1', ''], url: 'example.com' };
+ * const formData = { title: '  Service  ', projectTypes: ['', 'Industrial'] };
  * const clean = sanitizeServicePayload(formData);
- * // Result: { title: 'Service', tags: ['tag1'], url: 'https://example.com' }
+ * // Result: { title: 'Service', projectTypes: ['Industrial'] }
  *
  * @module ServiceSanitizer
  * @version 1.0.0
@@ -61,26 +58,11 @@ export function sanitizeServicePayload(payload) {
   if (Array.isArray(payload.projectTypes)) {
     payload.projectTypes = payload.projectTypes.filter(type => type && type.trim());
   }
-  if (Array.isArray(payload.tags)) {
-    payload.tags = payload.tags.filter(tag => tag && tag.trim());
-  }
   if (Array.isArray(payload.benefits)) {
     payload.benefits = payload.benefits.filter(benefit => benefit && (benefit.title || benefit.description));
   }
   if (Array.isArray(payload.features)) {
     payload.features = payload.features.filter(feature => feature && (feature.title || feature.description));
-  }
-  if (Array.isArray(payload.socialLinks)) {
-    const ensureHttp = (url) => {
-      if (!url || typeof url !== 'string') return url;
-      const trimmed = url.trim();
-      if (!trimmed) return '';
-      if (/^https?:\/\//i.test(trimmed)) return trimmed;
-      return `https://${trimmed}`;
-    };
-    payload.socialLinks = payload.socialLinks
-      .filter(link => link && link.platform && link.url)
-      .map(link => ({ ...link, url: ensureHttp(link.url) }));
   }
   if (Array.isArray(payload.processSteps)) {
     // Map step -> title for consistency

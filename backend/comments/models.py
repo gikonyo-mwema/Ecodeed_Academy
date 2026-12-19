@@ -1,4 +1,3 @@
-import nh3
 from django.conf import settings
 from django.db import models
 
@@ -6,24 +5,19 @@ from posts.models import Post
 
 
 # ---------------------------------------------------------------------------
-# Allowed HTML for comment content (very restrictive — no images/iframes)
+# Comments are PLAIN TEXT.
+#
+# Content is stored exactly as the reader typed it (trimmed) and must be
+# escaped wherever it is rendered. React, DRF JSON and the Django admin all
+# escape by default. Never render comment content as HTML.
+#
+# (Earlier versions sanitized comments as HTML with nh3, which turned
+# "a < b & c" into "a &lt; b &amp; c" on screen; migration 0006 decoded
+# those stored entities.)
 # ---------------------------------------------------------------------------
-COMMENT_ALLOWED_TAGS = {
-    "a", "b", "br", "code", "em", "i", "li", "ol", "p", "pre",
-    "s", "strong", "u", "ul",
-}
-COMMENT_ALLOWED_ATTRIBUTES = {
-    "a": {"href", "title"},
-}
-
-
-def _sanitize_comment(html: str) -> str:
-    """Strip everything except safe inline formatting."""
-    return nh3.clean(
-        html,
-        tags=COMMENT_ALLOWED_TAGS,
-        attributes=COMMENT_ALLOWED_ATTRIBUTES,
-    ).strip()
+def _normalize_comment(text: str) -> str:
+    """Normalize plain-text comment content before storing."""
+    return (text or "").strip()
 
 
 # ============================================================================
@@ -37,7 +31,7 @@ class Comment(models.Model):
     - ``parent`` FK for threaded / nested replies (1 level deep recommended)
     - ``status`` field for moderation workflow (pending → approved / spam / rejected)
     - ``is_edited`` flag so the UI can show "(edited)"
-    - HTML sanitization via nh3 on every save
+    - Plain-text content (escaped on output; see _normalize_comment)
     - DB indexes on common query patterns
     """
 
@@ -50,13 +44,13 @@ class Comment(models.Model):
     # --- Core ---
     content = models.TextField(
         max_length=2000,
-        help_text="Comment body (HTML sanitized on save).",
+        help_text="Comment body as plain text (escape when rendering).",
     )
     post = models.ForeignKey(
         Post, on_delete=models.CASCADE, related_name="comments",
     )
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="comments",
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="comments",
     )
 
     # --- Threading ---
@@ -100,11 +94,11 @@ class Comment(models.Model):
         return f"{prefix} by {self.user} on {self.post}"
 
     # ------------------------------------------------------------------
-    # Save: sanitize HTML
+    # Save: normalize plain text
     # ------------------------------------------------------------------
     def save(self, *args, **kwargs):
         if self.content:
-            self.content = _sanitize_comment(self.content)
+            self.content = _normalize_comment(self.content)
         super().save(*args, **kwargs)
 
     # ------------------------------------------------------------------

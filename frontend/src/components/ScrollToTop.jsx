@@ -68,7 +68,9 @@ const ScrollToTop = () => {
         const focusMain = window.requestAnimationFrame(() => {
             const mainContent = document.getElementById('main-content');
             if (mainContent instanceof HTMLElement) {
-                mainContent.focus();
+                // preventScroll: focusing <main> otherwise scrolls it to the
+                // viewport top, pushing every page ~65px under the sticky header.
+                mainContent.focus({ preventScroll: true });
             }
         });
 

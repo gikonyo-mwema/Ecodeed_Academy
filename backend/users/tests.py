@@ -149,7 +149,8 @@ class UserModelTests(TestCase):
             password='testpass123',
             first_name='Admin',
             last_name='User',
-            user_type=User.UserType.ADMIN
+            user_type=User.UserType.ADMIN,
+            is_staff=True,
         )
         reader = User.objects.create_user(
             email='reader@example.com',
@@ -170,6 +171,13 @@ class UserModelTests(TestCase):
         
         self.assertTrue(reader.is_reader)
         self.assertFalse(reader.is_admin)
+
+        # The ADMIN label alone grants nothing; admin access is is_staff.
+        label_only = User.objects.create_user(
+            email='label@example.com', password='testpass123',
+            user_type=User.UserType.ADMIN,
+        )
+        self.assertFalse(label_only.is_admin)
     
     def test_user_default_type_is_reader(self):
         """Test that default user type is READER."""
@@ -272,18 +280,18 @@ class UserRegistrationAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
     
     def test_register_user_with_user_type(self):
-        """Test registration with specific user type."""
+        """A requested user type is ignored: new accounts are always READER."""
         data = {
             'email': 'student@example.com',
             'password': 'securepass123',
             'confirm_password': 'securepass123',
             'first_name': 'Student',
             'last_name': 'User',
-            'user_type': 'STUDENT'
+            'user_type': 'ADMIN'
         }
         response = self.client.post('/api/auth/register/', data)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['user']['user_type'], 'STUDENT')
+        self.assertEqual(response.data['user']['user_type'], 'READER')
 
 
 # ==================== Login API Tests ====================
@@ -614,7 +622,8 @@ class PermissionTests(TestCase):
             password='testpass123',
             first_name='Admin',
             last_name='User',
-            user_type=User.UserType.ADMIN
+            user_type=User.UserType.ADMIN,
+            is_staff=True,
         )
         self.reader = User.objects.create_user(
             email='reader@example.com',

@@ -1,8 +1,8 @@
 /**
  * MyEarnings – Instructor earnings overview.
  *
- * Displays revenue information based on course enrollments and payments
- * for the current instructor.
+ * Displays revenue (successful payments) and enrollment totals for the
+ * current instructor's courses, from GET /api/v1/courses/stats/.
  *
  * @component
  * @version 1.0.0
@@ -29,27 +29,15 @@ const StatCard = ({ icon: Icon, label, value, sub, color = 'brand-green' }) => (
 
 export default function MyEarnings() {
   const { currentUser } = useSelector((state) => state.user);
-  const [courses, setCourses] = useState([]);
-  const [enrollments, setEnrollments] = useState([]);
-  const [payments, setPayments] = useState([]);
+  const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Aggregated server-side: revenue is the sum of successful payments,
+    // counts cover every enrollment (not just the first page).
     const fetchData = async () => {
       try {
-        const [courseData, enrollData, paymentData] = await Promise.all([
-          apiFetch('/api/v1/courses/my-taught-courses/'),
-          apiFetch('/api/v1/enrollments/'),
-          apiFetch('/api/v1/payments/').catch(() => []),
-        ]);
-
-        const courseList = Array.isArray(courseData) ? courseData : (courseData.results || []);
-        const enrollList = Array.isArray(enrollData) ? enrollData : (enrollData.results || []);
-        const payList = Array.isArray(paymentData) ? paymentData : (paymentData.results || []);
-
-        setCourses(courseList);
-        setEnrollments(enrollList);
-        setPayments(payList);
+        setStats(await apiFetch('/api/v1/courses/stats/'));
       } catch (err) {
         console.error('Failed to fetch earnings data:', err.message);
       } finally {
@@ -60,22 +48,14 @@ export default function MyEarnings() {
     if (currentUser?.isInstructor || currentUser?.isAdmin) fetchData();
   }, [currentUser]);
 
-  /* ── Compute stats ── */
-  const courseIds = new Set(courses.map((c) => c.id));
-  const myEnrollments = enrollments.filter((e) => courseIds.has(e.course));
-  const uniqueStudents = new Set(myEnrollments.map((e) => e.user)).size;
-
-  // Revenue from payments linked to instructor courses
-  const myPayments = payments.filter((p) => courseIds.has(p.course));
-  const totalRevenue = myPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-  // Revenue per course
-  const courseRevenue = courses.map((c) => {
-    const enrollCount = myEnrollments.filter((e) => e.course === c.id).length;
-    const paidEnroll = myPayments.filter((p) => p.course === c.id);
-    const revenue = paidEnroll.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-    return { ...c, enrollCount, revenue };
-  });
+  const courseRevenue = (stats?.courses || []).map((c) => ({
+    ...c,
+    enrollCount: c.enrollments,
+    revenue: Number(c.revenue) || 0,
+  }));
+  const totalRevenue = Number(stats?.total_revenue) || 0;
+  const uniqueStudents = stats?.unique_students || 0;
+  const totalEnrollments = stats?.total_enrollments || 0;
 
   if (loading) {
     return (
@@ -92,9 +72,9 @@ export default function MyEarnings() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         <StatCard icon={HiCurrencyDollar} label="Total Revenue" value={`KES ${totalRevenue.toLocaleString()}`} color="brand-green" />
-        <StatCard icon={HiAcademicCap} label="Courses" value={courses.length} color="brand-blue" />
+        <StatCard icon={HiAcademicCap} label="Courses" value={courseRevenue.length} color="brand-blue" />
         <StatCard icon={HiUsers} label="Students" value={uniqueStudents} color="brand-yellow" />
-        <StatCard icon={HiTrendingUp} label="Enrollments" value={myEnrollments.length} color="brand-green" />
+        <StatCard icon={HiTrendingUp} label="Enrollments" value={totalEnrollments} color="brand-green" />
       </div>
 
       {/* Revenue breakdown by course */}

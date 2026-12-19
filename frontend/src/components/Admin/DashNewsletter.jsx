@@ -55,7 +55,26 @@ const STATUS_BADGE = {
   cancelled: { color: 'gray', icon: HiExclamationCircle, label: 'Cancelled' },
   sending: { color: 'warning', icon: HiClock, label: 'Sending' },
   sent: { color: 'success', icon: HiCheckCircle, label: 'Sent' },
+  partially_sent: { color: 'warning', icon: HiExclamationCircle, label: 'Partially Sent' },
   failed: { color: 'failure', icon: HiExclamationCircle, label: 'Failed' },
+};
+
+// Split a pasted list into entries. Accepts commas, semicolons, new lines or
+// spaces between plain addresses, and keeps "Jane Doe <jane@firm.co.ke>"
+// together; the server extracts and validates each address.
+const parseRecipientList = (text) => {
+  const entries = text
+    .split(/[\n,;]+/)
+    .flatMap((chunk) => (chunk.includes('<') ? [chunk] : chunk.split(/\s+/)))
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const seen = new Set();
+  return entries.filter((entry) => {
+    const key = (entry.match(/<([^>]+)>/)?.[1] || entry).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 };
 
 export default function DashNewsletter() {
@@ -110,8 +129,9 @@ export default function DashNewsletter() {
     if (!currentUser?.isAdmin) return;
     const fetchCourses = async () => {
       try {
-        const data = await apiFetch('/api/v1/courses/');
-        setCourses(data.results || data || []);
+        // Unpaginated list of every course (/courses/ only returned 10).
+        const data = await apiFetch('/api/v1/courses/my-taught-courses/');
+        setCourses(Array.isArray(data) ? data : (data.results || []));
       } catch {
         // non-critical
       }
@@ -137,12 +157,25 @@ export default function DashNewsletter() {
   }, [showHistory, currentUser]);
 
   // ── Export CSV ──
-  const exportSubscribers = () => {
-    window.open('/api/v1/messages/newsletter/export', '_blank', 'noopener,noreferrer');
+  // Fetched with the auth header (window.open can't send it), then saved as a file.
+  const exportSubscribers = async () => {
+    try {
+      const csv = await apiFetch('/api/v1/messages/newsletter/export', { responseType: 'text' });
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'newsletter_subscribers.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setSendResult({ type: 'failure', message: err.message || 'Unable to export subscribers.' });
+    }
   };
 
   const buildCampaignPayload = () => {
-    const emails = recipientEmails.split(/[\s,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean);
+    const emails = parseRecipientList(recipientEmails);
     const payload = { subject: subject.trim(), body, audience_type: audienceType };
     if (audienceType === 'course_students' || audienceType === 'course_leads') payload.course = parseInt(courseId, 10);
     if (audienceType === 'individual') payload.recipient_emails = [...new Set(emails)];
@@ -178,10 +211,7 @@ export default function DashNewsletter() {
   const handleSendBroadcast = async () => {
     if (!subject.trim() || !body.trim() || !audienceType) return;
     if ((audienceType === 'course_students' || audienceType === 'course_leads') && !courseId) return;
-    const emails = recipientEmails
-      .split(/[\s,;]+/)
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean);
+    const emails = parseRecipientList(recipientEmails);
     if (audienceType === 'individual' && emails.length === 0) return;
     if (scheduledAt && new Date(scheduledAt) <= new Date()) {
       setSendResult({ type: 'failure', message: 'Choose a future date and time.' });
@@ -377,7 +407,7 @@ export default function DashNewsletter() {
                 <textarea
                   value={recipientEmails}
                   onChange={(e) => setRecipientEmails(e.target.value)}
-                  placeholder="person@example.com, another@example.com"
+                  placeholder={'person@example.com, another@example.com\nJane Doe <jane@firm.co.ke>'}
                   rows={3}
                   required
                   className="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm text-gray-900 focus:border-cyan-500 focus:ring-cyan-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
@@ -744,6 +774,17 @@ export default function DashNewsletter() {
                                 } catch (err) { setSendResult({ type: 'failure', message: err.message }); }
                               }}>
                                 Approve
+                              </Button>
+                            )}
+                            {(c.status === 'failed' || c.status === 'partially_sent') && (
+                              <Button size="xs" color="warning" className="ml-2" onClick={async () => {
+                                try {
+                                  const data = await apiFetch(`/api/v1/messages/broadcast/${c.id}/retry/`, { method: 'POST' });
+                                  setSendResult({ type: 'success', message: data.message });
+                                  fetchCampaigns();
+                                } catch (err) { setSendResult({ type: 'failure', message: err.message }); }
+                              }}>
+                                Retry failed
                               </Button>
                             )}
                           </Table.Cell>

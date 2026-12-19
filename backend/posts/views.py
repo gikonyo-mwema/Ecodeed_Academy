@@ -1,39 +1,45 @@
 """
-Posts API views — industry-standard patterns.
+Posts API views.
 
-Improvements over original:
-  - Proper DRF pagination (PageNumberPagination) with backward-compatible
-    response envelope ({ posts, totalPosts, pagination })
-  - Separate /stats/ endpoint for admin dashboard (no longer computed on every list)
-  - Per-view throttling (image upload, view counting, post writes)
-  - Caching on read-heavy endpoints via @cache_page
-  - select_related / prefetch_related to eliminate N+1 queries
-  - Atomic view-count increment with per-IP throttle
-  - Recommended posts endpoint (same-category first)
-  - API versioning ready (urls mount under /api/v1/)
-  - Image upload to Cloudinary with MIME-type validation
+  - Lists (list, search, trending, recommended) use the lightweight
+    PostListSerializer; single posts (retrieve, by-slug) the full one.
+  - GET /posts/by-slug/<slug>/ loads a post for the post page. It has no
+    side effects; the page then sends POST /posts/<id>/view/ once, which
+    counts a view at most once per visitor per 30 minutes (staff and
+    link-preview bots are not counted).
+  - Staff see posts of every status on single-post actions (editing,
+    preview); lists need ?showAll=1.
+  - Response envelope for lists: { posts, totalPosts, pagination }.
+  - Image upload to Cloudinary with content-type validation.
 """
 
+import hashlib
+import logging
 import os
+import re
 import uuid
 
 import cloudinary.uploader
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Count, F, Q
+from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Q, Value, When
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
-from rest_framework import filters, permissions, status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Category, Post, Tag
 from .pagination import PostPageNumberPagination, SmallResultsPagination
-from .serializers import CategorySerializer, PostSerializer, TagSerializer
-from .throttles import ImageUploadThrottle, PostWriteThrottle, ViewCountThrottle
+from .serializers import CategorySerializer, PostListSerializer, PostSerializer, TagSerializer
+from .throttles import ImageUploadThrottle
+
+logger = logging.getLogger(__name__)
 
 # Max image upload size (5 MB)
 MAX_IMAGE_SIZE = getattr(settings, "MAX_POST_IMAGE_SIZE", 5 * 1024 * 1024)
@@ -65,6 +71,49 @@ def promote_due_scheduled_posts():
     ).update(status=Post.Status.PUBLISHED, published_at=F("scheduled_for"), updated_at=now)
 
 
+def _int_param(params, name, default=None, minimum=None, maximum=None):
+    """
+    Read an integer query parameter. Bad input is a 400, never a 500.
+    Values are clamped to [minimum, maximum] when given.
+    """
+    raw = params.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValidationError({name: "Must be a whole number."})
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def _date_param(params, name):
+    """Read a YYYY-MM-DD query parameter (400 on bad input)."""
+    raw = params.get(name)
+    if not raw:
+        return None
+    try:
+        value = parse_date(raw)
+    except ValueError:
+        value = None
+    if value is None:
+        raise ValidationError({name: "Use the date format YYYY-MM-DD."})
+    return value
+
+
+# Views from the same visitor within this window count once
+VIEW_DEDUP_SECONDS = 30 * 60
+# Crawlers and link-preview fetchers (not people reading the post)
+BOT_USER_AGENT_RE = re.compile(
+    r"bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|embedly|headless|lighthouse",
+    re.IGNORECASE,
+)
+
+
+
 # ===================================================================
 # Post ViewSet
 # ===================================================================
@@ -79,25 +128,35 @@ class PostViewSet(viewsets.ModelViewSet):
     serializer_class = PostSerializer
     pagination_class = PostPageNumberPagination
     lookup_field = "pk"
-    filter_backends = [filters.OrderingFilter]
-    ordering_fields = ["created_at", "published_at", "views", "title"]
-    # Default sort: published posts sort by published_at (when they went live),
-    # ensuring scheduled posts appear after their scheduled publish date, not their creation date
-    ordering = ["-published_at"]
+    # Ordering is decided in get_queryset (?sort / ?order, relevance for
+    # searches). No filter backends: DRF's OrderingFilter would re-apply a
+    # default ordering afterwards and silently override it.
+    filter_backends = []
 
     # ---------- permissions ----------
     def get_permissions(self):
         if self.action in ("create", "update", "partial_update", "destroy"):
             return [permissions.IsAdminUser()]
-        return [permissions.IsAuthenticatedOrReadOnly()]
+        # Everything else: the class default (IsAuthenticatedOrReadOnly) or
+        # the permission_classes given on an @action (e.g. the view beacon)
+        return super().get_permissions()
 
     # ---------- throttling ----------
     def get_throttles(self):
-        if self.action in ("create", "update", "partial_update"):
-            return [PostWriteThrottle()]
-        if self.action == "retrieve":
-            return [ViewCountThrottle()]
+        # Writes are admin-only (see get_permissions), so they aren't
+        # throttled: the editor autosaves and must never be locked out.
+        # Reads aren't throttled either; view counting is de-duplicated
+        # in the `view` action instead.
         return []
+
+    def get_serializer_class(self):
+        if self.action in ("list", "trending", "recommended"):
+            return PostListSerializer
+        return PostSerializer
+
+    def _is_staff(self):
+        user = self.request.user
+        return bool(user and user.is_authenticated and user.is_staff)
 
     # ---------- queryset ----------
     def get_queryset(self):
@@ -106,17 +165,18 @@ class PostViewSet(viewsets.ModelViewSet):
 
         qs = (
             Post.objects
-            .select_related("user", "category_fk")
-            .prefetch_related("tags", "likes")
+            .select_related("user", "category")
+            .prefetch_related("tags")
+            .annotate(like_count=Count("likes", distinct=True))
         )
 
         user = self.request.user
         show_all = self.request.query_params.get("showAll")
 
-        # Visibility: non-admins only see published posts
-        if user.is_authenticated and user.is_staff and show_all:
-            pass  # admins with ?showAll=1 see everything
-        else:
+        # Visibility: the public sees published posts only. Staff see every
+        # status when acting on one post (edit, autosave, preview, delete)
+        # and in lists with ?showAll=1.
+        if not self._is_staff() or (self.action == "list" and not show_all):
             qs = qs.filter(status=Post.Status.PUBLISHED)
 
         # ---------- filters ----------
@@ -124,20 +184,18 @@ class PostViewSet(viewsets.ModelViewSet):
 
         category = params.get("category")
         if category and category != "uncategorized":
-            qs = qs.filter(
-                Q(category=category) | Q(category_fk__slug=category)
-            )
+            qs = qs.filter(category__slug=category)
 
         slug = params.get("slug")
         if slug:
             qs = qs.filter(slug=slug)
 
-        post_id = params.get("postId")
-        if post_id:
+        post_id = _int_param(params, "postId")
+        if post_id is not None:
             qs = qs.filter(id=post_id)
 
-        user_id = params.get("userId")
-        if user_id:
+        user_id = _int_param(params, "userId")
+        if user_id is not None:
             qs = qs.filter(user__id=user_id)
 
         tag = params.get("tag")
@@ -149,48 +207,49 @@ class PostViewSet(viewsets.ModelViewSet):
             qs = qs.filter(featured=featured.lower() in ("1", "true"))
 
         status_filter = params.get("status")
+        if status_filter not in Post.Status.values:
+            status_filter = None
         if status_filter and user.is_authenticated and user.is_staff:
             qs = qs.filter(status=status_filter)
 
-        exclude = params.get("exclude")
-        if exclude:
+        exclude = _int_param(params, "exclude")
+        if exclude is not None:
             qs = qs.exclude(id=exclude)
 
-        search_term = params.get("searchTerm")
+        search_term = (params.get("searchTerm") or "").strip()
         if search_term:
             # MySQL FULLTEXT is not available via Django ORM natively.
             # Use a weighted icontains search: title matches rank highest,
-            # then excerpt, then content.  We use annotation + ordering so
-            # the most relevant results appear first.
-            from django.db.models import Case, IntegerField, Value, When
-
-            qs = qs.filter(
+            # then excerpt, then tags, then content. The tag match is an
+            # EXISTS subquery, not a join, so a post with several tags
+            # can't come back as several rows with different scores.
+            tag_match = Exists(
+                Tag.objects.filter(posts=OuterRef("pk"), name__icontains=search_term)
+            )
+            qs = qs.annotate(_tag_match=tag_match).filter(
                 Q(title__icontains=search_term)
                 | Q(excerpt__icontains=search_term)
                 | Q(content__icontains=search_term)
-                | Q(tags__name__icontains=search_term)
-            ).distinct().annotate(
+                | Q(_tag_match=True)
+            ).annotate(
                 _relevance=Case(
                     When(title__icontains=search_term, then=Value(4)),
                     When(excerpt__icontains=search_term, then=Value(3)),
-                    When(tags__name__icontains=search_term, then=Value(2)),
+                    When(_tag_match=True, then=Value(2)),
                     When(content__icontains=search_term, then=Value(1)),
                     default=Value(0),
                     output_field=IntegerField(),
                 ),
             )
-            # If no explicit ordering was requested, sort by relevance
-            if "sort" not in params and "order" not in params:
-                qs = qs.order_by("-_relevance", "-created_at")
 
-        # ---------- date range filter ----------
-        date_from = params.get("dateFrom")
+        # ---------- date range filter (by publish date, as shown on cards) ----------
+        date_from = _date_param(params, "dateFrom")
         if date_from:
-            qs = qs.filter(created_at__date__gte=date_from)
+            qs = qs.filter(published_at__date__gte=date_from)
 
-        date_to = params.get("dateTo")
+        date_to = _date_param(params, "dateTo")
         if date_to:
-            qs = qs.filter(created_at__date__lte=date_to)
+            qs = qs.filter(published_at__date__lte=date_to)
 
         # ---------- ordering ----------
         order = params.get("order", "desc")
@@ -212,46 +271,66 @@ class PostViewSet(viewsets.ModelViewSet):
             sort_by = default_sort
 
         prefix = "" if order == "asc" else "-"
-        qs = qs.order_by(f"{prefix}{sort_by}")
+        if search_term and "sort" not in params and "order" not in params:
+            # No explicit sort requested: most relevant first
+            qs = qs.order_by("-_relevance", "-published_at")
+        else:
+            qs = qs.order_by(f"{prefix}{sort_by}")
 
         return qs
 
     # ---------- list (paginated) ----------
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-
-        # Use proper DRF pagination
         page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            # Compute lastMonthPosts only when admin explicitly requests stats
-            extra = {}
-            if request.query_params.get("includeStats"):
-                now = timezone.now()
-                extra["lastMonthPosts"] = queryset.filter(
-                    created_at__year=now.year,
-                    created_at__month=now.month,
-                ).count()
-            return self.paginator.get_paginated_response(serializer.data, **extra)
-
-        # Fallback (no pagination — shouldn't happen with pagination_class set)
-        serializer = self.get_serializer(queryset, many=True)
-        return Response({"posts": serializer.data, "totalPosts": queryset.count()})
-
-    # ---------- retrieve (with view-count increment) ----------
-    def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
-        # Atomic view-count increment (throttled per-IP to prevent spam)
-        Post.objects.filter(pk=instance.pk).update(views=F("views") + 1)
-        instance.refresh_from_db()
-        serializer = self.get_serializer(instance)
-        return Response(serializer.data)
+        serializer = self.get_serializer(page, many=True)
+        extra = {}
+        if self._is_staff() and request.query_params.get("showAll"):
+            # Counts for the admin status tabs, across all posts, in one query
+            extra["statusCounts"] = Post.objects.aggregate(
+                all=Count("pk"),
+                **{value: Count("pk", filter=Q(status=value)) for value in Post.Status.values},
+            )
+        return self.paginator.get_paginated_response(serializer.data, **extra)
 
     # ---------- create ----------
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
     # ---------- custom actions ----------
+
+    @action(detail=False, methods=["get"], url_path=r"by-slug/(?P<slug>[-\w]+)")
+    def by_slug(self, request, slug=None):
+        """
+        GET /api/v1/posts/by-slug/<slug>/ — the post page's data.
+
+        Published posts for everyone; staff can open any status (preview).
+        No side effects: views are counted by the `view` action.
+        """
+        post = self.get_queryset().filter(slug=slug).first()
+        if post is None:
+            return Response({"message": "Post not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self.get_serializer(post).data)
+
+    @action(detail=True, methods=["post"], url_path="view", permission_classes=[permissions.AllowAny])
+    def count_view(self, request, pk=None):
+        """
+        POST /api/v1/posts/<id>/view/ — count one read of a published post.
+
+        At most once per visitor (IP + browser) per post per 30 minutes.
+        Staff, the editor and link-preview bots are not counted. Sent by the
+        post page after it loads; always answers 204.
+        """
+        user_agent = request.META.get("HTTP_USER_AGENT", "")
+        if BOT_USER_AGENT_RE.search(user_agent) or self._is_staff():
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        ident = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip() or request.META.get("REMOTE_ADDR", "")
+        # sha1, not hash(): hash() is salted per process, so gunicorn workers would disagree
+        visitor = hashlib.sha1(f"{ident}|{user_agent}".encode()).hexdigest()[:16]
+        key = f"posts:viewed:{pk}:{visitor}"
+        if cache.add(key, 1, timeout=VIEW_DEDUP_SECONDS):
+            Post.objects.filter(pk=pk, status=Post.Status.PUBLISHED).update(views=F("views") + 1)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=["get"], url_path="search-suggestions")
     def search_suggestions(self, request):
@@ -274,18 +353,21 @@ class PostViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     @method_decorator(cache_page(60 * 5))  # cache 5 min
     def trending(self, request):
-        """Top 5 published posts by views."""
-        limit = min(int(request.query_params.get("limit", 5)), 20)
+        """
+        Most-read published posts (all-time views; shown as "Popular").
+        GET /api/v1/posts/trending/?limit=5
+        """
+        limit = _int_param(request.query_params, "limit", default=5, minimum=1, maximum=20)
         qs = (
             Post.objects
             .filter(status=Post.Status.PUBLISHED)
-            .select_related("user", "category_fk")
+            .select_related("user", "category")
+            .annotate(like_count=Count("likes", distinct=True))
             .order_by("-views")[:limit]
         )
         serializer = self.get_serializer(qs, many=True)
-        # Trending is a public, cache_page-cached widget: always strip the
-        # admin-only `views` metric so an admin request can never seed the
-        # shared cache with view counts visible to visitors.
+        # Public, cache_page-cached widget: always strip the admin-only
+        # `views` metric so an admin request can't seed the shared cache.
         data = serializer.data
         for item in data:
             item.pop("views", None)
@@ -297,81 +379,28 @@ class PostViewSet(viewsets.ModelViewSet):
         Up to N recommended posts: same category first, then recent.
         GET /api/v1/posts/recommended/42/?limit=3
         """
-        limit = min(int(request.query_params.get("limit", 3)), 10)
-        try:
-            post = Post.objects.get(pk=post_id)
-        except Post.DoesNotExist:
+        limit = _int_param(request.query_params, "limit", default=3, minimum=1, maximum=10)
+        post = Post.objects.filter(pk=post_id).only("pk", "category_id").first()
+        if post is None:
             return Response({"posts": []})
 
         base_qs = (
             Post.objects
             .filter(status=Post.Status.PUBLISHED)
             .exclude(pk=post.pk)
-            .select_related("user", "category_fk")
+            .select_related("user", "category")
+            .annotate(like_count=Count("likes", distinct=True))
         )
 
-        # Prefer same category
-        same_cat = list(
-            base_qs.filter(
-                Q(category=post.category) | Q(category_fk=post.category_fk)
-            ).order_by("-published_at")[:limit]
-        )
+        picks = []
+        if post.category_id:
+            picks = list(base_qs.filter(category_id=post.category_id).order_by("-published_at")[:limit])
+        if len(picks) < limit:
+            filler = base_qs.exclude(pk__in=[p.pk for p in picks]).order_by("-published_at")
+            picks.extend(filler[: limit - len(picks)])
 
-        if len(same_cat) < limit:
-            exclude_ids = [p.pk for p in same_cat] + [post.pk]
-            filler = list(
-                base_qs.exclude(pk__in=exclude_ids)
-                .order_by("-published_at")[: limit - len(same_cat)]
-            )
-            same_cat.extend(filler)
-
-        serializer = self.get_serializer(same_cat, many=True)
+        serializer = self.get_serializer(picks, many=True)
         return Response({"posts": serializer.data})
-
-    @action(detail=False, methods=["get"], permission_classes=[permissions.IsAdminUser])
-    def stats(self, request):
-        """
-        Dedicated admin stats endpoint.
-        GET /api/v1/posts/stats/
-
-        Returns post counts for dashboard widgets without polluting every
-        list response.
-        """
-        now = timezone.now()
-        all_posts = Post.objects.all()
-
-        total = all_posts.count()
-        published = all_posts.filter(status=Post.Status.PUBLISHED).count()
-        drafts = all_posts.filter(status=Post.Status.DRAFT).count()
-        this_month = all_posts.filter(
-            created_at__year=now.year,
-            created_at__month=now.month,
-        ).count()
-
-        # Posts by category (top 10)
-        by_category = list(
-            all_posts
-            .values("category")
-            .annotate(count=Count("id"))
-            .order_by("-count")[:10]
-        )
-
-        # Posts by status
-        by_status = list(
-            all_posts
-            .values("status")
-            .annotate(count=Count("id"))
-            .order_by("-count")
-        )
-
-        return Response({
-            "totalPosts": total,
-            "publishedPosts": published,
-            "draftPosts": drafts,
-            "lastMonthPosts": this_month,
-            "byCategory": by_category,
-            "byStatus": by_status,
-        })
 
     @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
     def like(self, request, pk=None):
@@ -393,41 +422,38 @@ class PostViewSet(viewsets.ModelViewSet):
 # ===================================================================
 # Category ViewSet
 # ===================================================================
-class CategoryViewSet(viewsets.ModelViewSet):
-    """
-    Public read, admin CRUD for blog categories.
-    Lookup by slug for cleaner URLs: /api/v1/categories/climate-change/
-    """
+class _TaxonomyViewSet(viewsets.ModelViewSet):
+    """Public read, admin write. Lookup by slug. Small tables: not cached,
+    so a new category or tag shows up immediately (e.g. in the editor)."""
 
-    queryset = Category.objects.annotate(post_count=Count("posts"))
-    serializer_class = CategorySerializer
     pagination_class = SmallResultsPagination
     lookup_field = "slug"
+    model = None
+
+    def get_queryset(self):
+        # Count published posts only: drafts shouldn't inflate public counts
+        return self.model.objects.annotate(
+            post_count=Count("posts", filter=Q(posts__status=Post.Status.PUBLISHED), distinct=True),
+        )
 
     def get_permissions(self):
         if self.action in ("create", "update", "partial_update", "destroy"):
             return [permissions.IsAdminUser()]
         return [permissions.AllowAny()]
 
-    @method_decorator(cache_page(60 * 15))  # cache 15 min
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+
+class CategoryViewSet(_TaxonomyViewSet):
+    """Blog categories: /api/v1/categories/<slug>/"""
+
+    model = Category
+    serializer_class = CategorySerializer
 
 
-# ===================================================================
-# Tag ViewSet
-# ===================================================================
-class TagViewSet(viewsets.ReadOnlyModelViewSet):
-    """Read-only tag listing. Lookup by slug."""
+class TagViewSet(_TaxonomyViewSet):
+    """Blog tags: /api/v1/tags/<slug>/ (admins can create them from the editor)."""
 
-    queryset = Tag.objects.annotate(post_count=Count("posts"))
+    model = Tag
     serializer_class = TagSerializer
-    pagination_class = SmallResultsPagination
-    lookup_field = "slug"
-
-    @method_decorator(cache_page(60 * 15))  # cache 15 min
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
 
 
 # ===================================================================
@@ -476,6 +502,20 @@ def _validate_image_file(file_obj, max_size=MAX_IMAGE_SIZE):
     return True, None
 
 
+class CanUploadContentImages(permissions.BasePermission):
+    """Content authors only: staff, admins and mentors (course images)."""
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (user and user.is_authenticated):
+            return False
+        return bool(
+            user.is_staff
+            or user.is_superuser
+            or getattr(user, "user_type", None) in ("ADMIN", "MENTOR")
+        )
+
+
 class UploadImageView(APIView):
     """
     Upload an image for use in blog posts (featured image or inline).
@@ -485,7 +525,7 @@ class UploadImageView(APIView):
     """
 
     parser_classes = [MultiPartParser, FormParser]
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [CanUploadContentImages]
     throttle_classes = [ImageUploadThrottle]
 
     def post(self, request, *args, **kwargs):
@@ -519,9 +559,10 @@ class UploadImageView(APIView):
                 public_id=f"post_{uuid.uuid4().hex[:12]}",
                 overwrite=False,
             )
-        except Exception as exc:
+        except Exception:
+            logger.exception("Cloudinary image upload failed")
             return Response(
-                {"error": f"Cloudinary upload failed: {exc}"},
+                {"error": "Image upload failed. Please try again."},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 

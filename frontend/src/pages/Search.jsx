@@ -67,7 +67,7 @@
  *   - tag: Tag slug filter
  *   - dateFrom: Start date (YYYY-MM-DD)
  *   - dateTo: End date (YYYY-MM-DD)
- *   - sort: 'desc' (newest) or 'asc' (oldest)
+ *   - order: 'desc' (newest) or 'asc' (oldest); omitted on a search = most relevant
  *   - limit: Results per page (default 9)
  *   - offset: Pagination offset (default 0)
  * 
@@ -125,12 +125,31 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import PostCard, { PostCardSkeleton } from '../components/PostCard';
 import { FiSearch, FiFilter, FiChevronDown, FiX } from 'react-icons/fi';
 import { apiFetch } from '../utils/api';
+/**
+ * URL params for a search. Only `order` is sent for sorting: the backend
+ * sorts by publish date, and ranks by relevance when a search has no
+ * explicit order.
+ */
+function buildSearchParams(data) {
+    const urlParams = new URLSearchParams();
+    const term = data.searchTerm?.trim();
+    if (term) urlParams.set('searchTerm', term);
+    if (data.order === 'asc' || data.order === 'desc') {
+        // "Newest first" is the default without a search term, so keep URLs short
+        if (term || data.order === 'asc') urlParams.set('order', data.order);
+    }
+    if (data.category && data.category !== 'all') urlParams.set('category', data.category);
+    if (data.tag) urlParams.set('tag', data.tag);
+    if (data.dateFrom) urlParams.set('dateFrom', data.dateFrom);
+    if (data.dateTo) urlParams.set('dateTo', data.dateTo);
+    return urlParams;
+}
+
 export default function Search() {
     // --- filter state ---
     const [sidebarData, setSidebarData] = useState({
         searchTerm: '',
-        sort: 'published_at',  // Sort by when posts went live
-        order: 'desc',         // Latest first
+        order: 'desc',         // 'relevance' (searches only) | 'desc' (newest) | 'asc' (oldest)
         category: 'all',
         tag: '',
         dateFrom: '',
@@ -187,7 +206,7 @@ export default function Search() {
             const total = data?.data?.totalPosts ?? data?.totalPosts ?? fetched.length;
             setPosts(fetched);
             setTotalResults(total);
-            setShowMore(fetched.length === 9);
+            setShowMore(Boolean(data?.pagination?.hasNextPage));
         } catch (err) {
             console.error('Error fetching posts:', err);
             setError(err.message);
@@ -213,7 +232,15 @@ export default function Search() {
     // ---- Input change handler ----
     const handleChange = (e) => {
         const { id, value } = e.target;
-        setSidebarData((prev) => ({ ...prev, [id]: value }));
+        setSidebarData((prev) => {
+            const next = { ...prev, [id]: value };
+            // Searches default to "Most relevant"; plain browsing to "Newest first"
+            if (id === 'searchTerm') {
+                if (value.trim() && prev.order === 'desc' && !prev.searchTerm.trim()) next.order = 'relevance';
+                if (!value.trim() && prev.order === 'relevance') next.order = 'desc';
+            }
+            return next;
+        });
 
         // Trigger autocomplete for search field
         if (id === 'searchTerm') {
@@ -230,14 +257,7 @@ export default function Search() {
         setShowSuggestions(false);
         setActiveSuggestionIndex(-1);
         // Immediately submit
-        const urlParams = new URLSearchParams();
-        urlParams.set('searchTerm', title);
-        urlParams.set('sort', sidebarData.sort);
-        if (sidebarData.category !== 'all') urlParams.set('category', sidebarData.category);
-        if (sidebarData.tag) urlParams.set('tag', sidebarData.tag);
-        if (sidebarData.dateFrom) urlParams.set('dateFrom', sidebarData.dateFrom);
-        if (sidebarData.dateTo) urlParams.set('dateTo', sidebarData.dateTo);
-        navigate(`/search?${urlParams.toString()}`);
+        navigate(`/search?${buildSearchParams({ ...sidebarData, searchTerm: title }).toString()}`);
     };
 
     const handleSearchKeyDown = (e) => {
@@ -285,22 +305,14 @@ export default function Search() {
     // ---- Apply filters → push to URL ----
     const handleSubmit = (e) => {
         e.preventDefault();
-        const urlParams = new URLSearchParams();
-        if (sidebarData.searchTerm) urlParams.set('searchTerm', sidebarData.searchTerm);
-        urlParams.set('sort', sidebarData.sort);        // Sort field
-        urlParams.set('order', sidebarData.order);      // Sort direction
-        if (sidebarData.category && sidebarData.category !== 'all') urlParams.set('category', sidebarData.category);
-        if (sidebarData.tag) urlParams.set('tag', sidebarData.tag);
-        if (sidebarData.dateFrom) urlParams.set('dateFrom', sidebarData.dateFrom);
-        if (sidebarData.dateTo) urlParams.set('dateTo', sidebarData.dateTo);
-        navigate(`/search?${urlParams.toString()}`);
+        navigate(`/search?${buildSearchParams(sidebarData).toString()}`);
         setMobileFiltersOpen(false);
         setShowSuggestions(false);
     };
 
     // ---- Clear all filters ----
     const clearFilters = () => {
-        setSidebarData({ searchTerm: '', sort: 'desc', category: 'all', tag: '', dateFrom: '', dateTo: '' });
+        setSidebarData({ searchTerm: '', order: 'desc', category: 'all', tag: '', dateFrom: '', dateTo: '' });
         navigate('/search');
         setMobileFiltersOpen(false);
     };
@@ -315,7 +327,7 @@ export default function Search() {
             const data = await apiFetch(`/api/v1/posts/?${urlParams.toString()}`);
             const newPosts = data?.data?.posts || data?.posts || [];
             setPosts((prev) => [...prev, ...newPosts]);
-            setShowMore(newPosts.length === 9);
+            setShowMore(Boolean(data?.pagination?.hasNextPage));
         } catch (err) {
             console.error('Error loading more posts:', err);
             setError(err.message);
@@ -329,7 +341,8 @@ export default function Search() {
         const p = new URLSearchParams(location.search);
         setSidebarData({
             searchTerm: p.get('searchTerm') || '',
-            sort: p.get('sort') || 'desc',
+            // No explicit order on a search means the backend ranks by relevance
+            order: p.get('order') || (p.get('searchTerm') ? 'relevance' : 'desc'),
             category: p.get('category') || 'all',
             tag: p.get('tag') || '',
             dateFrom: p.get('dateFrom') || '',
@@ -353,7 +366,7 @@ export default function Search() {
     ].filter(Boolean).length;
 
     // ---- Check if any filter is active ----
-    const hasActiveFilters = activeFilterCount > 0 || sidebarData.sort !== 'desc';
+    const hasActiveFilters = activeFilterCount > 0 || sidebarData.order === 'asc';
 
     return (
         <div className="flex flex-col md:flex-row min-h-screen">
@@ -436,12 +449,13 @@ export default function Search() {
 
                     {/* Sort */}
                     <div>
-                        <label htmlFor="sort" className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                        <label htmlFor="order" className="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
                             Sort By
                         </label>
-                        <Select id="sort" value={sidebarData.sort} onChange={handleChange}>
-                            <option value="desc">Newest First</option>
-                            <option value="asc">Oldest First</option>
+                        <Select id="order" value={sidebarData.order} onChange={handleChange}>
+                            {sidebarData.searchTerm && <option value="relevance">Most relevant</option>}
+                            <option value="desc">Newest first</option>
+                            <option value="asc">Oldest first</option>
                         </Select>
                     </div>
 

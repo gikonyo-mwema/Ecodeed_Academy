@@ -178,13 +178,11 @@ export default function DashEnrollments() {
 
   const fetchEnrollments = useCallback(async () => {
     try {
-      const courseEndpoint = currentUser?.isAdmin
-        ? '/api/v1/courses/'
-        : '/api/v1/courses/my-taught-courses/';
       const [enrollData, courseData] = await Promise.all([
         // page_size=500: full roster, newest enrollments first
         apiFetch('/api/v1/enrollments/?page_size=500'),
-        apiFetch(courseEndpoint),
+        // All courses for admins, own courses for instructors (unpaginated)
+        apiFetch('/api/v1/courses/my-taught-courses/'),
       ]);
       setEnrollments(Array.isArray(enrollData) ? enrollData : enrollData.results || []);
       setCourses(Array.isArray(courseData) ? courseData : courseData.results || []);
@@ -193,7 +191,7 @@ export default function DashEnrollments() {
     } finally {
       setLoading(false);
     }
-  }, [currentUser]);
+  }, []);
 
   useEffect(() => {
     if (currentUser?.isAdmin || currentUser?.isInstructor) fetchEnrollments();

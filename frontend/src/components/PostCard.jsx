@@ -15,10 +15,10 @@ import PropTypes from 'prop-types';
 import { useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { FiClock } from 'react-icons/fi';
-import { getDefaultImageUrl, extractFirstImageFromContent } from '../utils/cloudinary';
+import { getDefaultImageUrl } from '../utils/cloudinary';
 import { getCategoryColorClass, formatCategoryLabel } from '../utils/categories';
 
-// 32×32 placeholder — tiny enough to be negligible, avoids full-res fetch per card
+// Fallback avatar for authors without a profile picture
 const DEFAULT_AVATAR =
   'https://cdn.pixabay.com/photo/2015/10/05/22/37/blank-profile-picture-973460_960_720.png';
 
@@ -63,9 +63,9 @@ function getAuthorName(post) {
   if (u.firstName || u.first_name) {
     const first = u.firstName || u.first_name || '';
     const last = u.lastName || u.last_name || '';
-    return `${first} ${last}`.trim() || u.username || 'Eco Author';
+    return `${first} ${last}`.trim() || u.displayName || 'Eco Author';
   }
-  return u.username || 'Eco Author';
+  return u.displayName || 'Eco Author';
 }
 
 /** Return a small profile picture URL. */
@@ -73,11 +73,6 @@ function getAuthorAvatar(post) {
   return post?.user?.profilePicture || post?.user?.profile_picture || DEFAULT_AVATAR;
 }
 
-/** Return the author's profile link path. */
-function getAuthorLink(post) {
-  const id = post?.user?._id || post?.user?.id || post?.userId;
-  return id ? `/user/${id}` : '#';
-}
 
 /** Format a date string for display. */
 function formatDate(dateStr) {
@@ -94,13 +89,17 @@ function formatDate(dateStr) {
 // ---------------------------------------------------------------------------
 export default function PostCard({ post, isCompact = false, isLoading = false, className = '' }) {
   // ---- Image state (must be called before any early return — Rules of Hooks) ----
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [imgSrc, setImgSrc] = useState(post?.image || extractFirstImageFromContent(post?.content) || getDefaultImageUrl());
+  // Derived from props on every render, so a card reused for another post
+  // (or filled in after loading) never keeps a stale image.
+  const preferredSrc = post?.thumbnail || post?.image || getDefaultImageUrl();
+  const [failedSrc, setFailedSrc] = useState(null);
+  const [loadedSrc, setLoadedSrc] = useState(null);
+  const imgSrc = failedSrc === preferredSrc ? getDefaultImageUrl() : preferredSrc;
+  const imgLoaded = loadedSrc === imgSrc;
 
   const handleImgError = useCallback(() => {
-    setImgSrc(getDefaultImageUrl());
-    setImgLoaded(true);
-  }, []);
+    setFailedSrc(preferredSrc);
+  }, [preferredSrc]);
 
   // If parent tells us it's loading, or there's no post yet, show skeleton
   if (isLoading || !post) {
@@ -120,8 +119,11 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
 
   const authorName = getAuthorName(post);
   const authorAvatar = getAuthorAvatar(post);
-  const authorLink = getAuthorLink(post);
-  const formattedDate = formatDate(post.publishedAt || post.createdAt || post.published_at || post.created_at);
+  const displayDate = post.publishedAt || post.published_at || post.createdAt || post.created_at;
+  const formattedDate = formatDate(displayDate);
+  const categorySlug = post.category_detail?.slug || (post.category !== 'uncategorized' ? post.category : '');
+  const categoryLabel = post.category_detail?.name || formatCategoryLabel(categorySlug);
+  const categoryClass = post.category_detail?.color_class || getCategoryColorClass(categorySlug);
 
   return (
     <article
@@ -144,7 +146,7 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
             decoding="async"
             width={640}
             height={360}
-            onLoad={() => setImgLoaded(true)}
+            onLoad={() => setLoadedSrc(imgSrc)}
             onError={handleImgError}
           />
         </Link>
@@ -155,13 +157,13 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
         )}
 
         {/* Category badge — outside the image link to avoid nested interactives */}
-        {post.category && post.category !== 'uncategorized' && (
+        {categorySlug && (
           <Link
-            to={`/search?category=${encodeURIComponent(post.category)}`}
-            className={`absolute top-2 right-2 z-10 text-xs font-semibold px-2.5 py-1 rounded-full shadow-sm hover:opacity-80 transition-opacity ${getCategoryColorClass(post.category)}`}
-            aria-label={`Category: ${formatCategoryLabel(post.category)}`}
+            to={`/search?category=${encodeURIComponent(categorySlug)}`}
+            className={`absolute top-2 right-2 z-10 text-xs font-semibold px-2.5 py-1 rounded-full shadow-sm hover:opacity-80 transition-opacity ${categoryClass}`}
+            aria-label={`Category: ${categoryLabel}`}
           >
-            {formatCategoryLabel(post.category)}
+            {categoryLabel}
           </Link>
         )}
       </div>
@@ -188,11 +190,7 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
         {/* -------- Footer metadata -------- */}
         <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 mt-auto pt-1 gap-2">
           {/* Author */}
-          <Link
-            to={authorLink}
-            className="flex items-center gap-1.5 min-w-0 hover:text-brand-green dark:hover:text-brand-green transition-colors"
-            aria-label={`Author: ${authorName}`}
-          >
+          <span className="flex items-center gap-1.5 min-w-0">
             <img
               src={authorAvatar}
               alt=""
@@ -204,11 +202,11 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
               onError={(e) => { e.target.src = DEFAULT_AVATAR; }}
             />
             <span className="font-medium truncate">{authorName}</span>
-          </Link>
+          </span>
 
           {/* Date · Reading time */}
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            {formattedDate && <time dateTime={post.createdAt || post.created_at}>{formattedDate}</time>}
+            {formattedDate && <time dateTime={displayDate}>{formattedDate}</time>}
 
             <span className="hidden sm:flex items-center gap-0.5" aria-label={`${readingTime} minute read`}>
               <span className="text-gray-300 dark:text-gray-600" aria-hidden="true">·</span>

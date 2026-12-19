@@ -6,9 +6,11 @@
  *  2. XSS — DOMPurify sanitisation via PostContent (no raw dangerouslySetInnerHTML)
  *  3. TOC — Auto-generated table of contents from h2/h3 headings
  *  4. Social — Functional share buttons (Twitter, Facebook, LinkedIn, etc.)
- *  5. Views — Fires a GET /api/v1/posts/:id/ to atomically increment view count
+ *  5. Data — GET /api/v1/posts/by-slug/:slug/ (staff also get drafts, shown with a
+ *     preview banner); then one POST /api/v1/posts/:id/view/ counts the read
  *  6. Recommended — Single API call to /api/v1/posts/recommended/:id/ (same-category first)
- *  7. Author — Reads from `post.user` object (first/last name, profile picture)
+ *  7. Author — Reads from `post.user` (display name, avatar; no author page yet)
+ *     Like button — POST /api/v1/posts/:id/like/
  *  8. Reading time — Uses server-computed `reading_time` field
  *  9. Semantic HTML — <article>, <header>, <footer>, <time>, <figure>
  * 10. Accessibility — aria-labels, focus-visible, back-to-top
@@ -16,10 +18,12 @@
  * @version 2.0.0
  */
 import { useEffect, useState, useCallback, useRef } from 'react';
+import PropTypes from 'prop-types';
 import { Button } from 'flowbite-react';
-import { Link, useParams } from 'react-router-dom';
-import { FiArrowUp, FiClock } from 'react-icons/fi';
-import { FaExclamationTriangle } from 'react-icons/fa';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { FiClock } from 'react-icons/fi';
+import { FaExclamationTriangle, FaHeart, FaRegHeart } from 'react-icons/fa';
 
 import CallToAction from '../components/CallToAction';
 import CommentSection from '../components/CommentSection';
@@ -28,6 +32,7 @@ import PostSEO from '../components/PostPage/PostSEO';
 import PostContent from '../components/PostPage/PostContent';
 import TableOfContents from '../components/PostPage/TableOfContents';
 import SocialShareButtons from '../components/PostPage/SocialShareButtons';
+import ReadingProgress from '../components/PostPage/ReadingProgress';
 
 import { getCategoryColorClass, formatCategoryLabel } from '../utils/categories';
 import { getDefaultImageUrl } from '../utils/cloudinary';
@@ -48,7 +53,7 @@ function getAuthorName(user) {
   const first = user.firstName || user.first_name || '';
   const last = user.lastName || user.last_name || '';
   const full = `${first} ${last}`.trim();
-  return full || user.username || 'Eco Author';
+  return full || user.displayName || 'Eco Author';
 }
 
 /** Extract post list from the (possibly wrapped) API response. */
@@ -82,7 +87,7 @@ function PostSkeleton() {
           <div
             key={i}
             className="h-4 bg-gray-200 dark:bg-gray-700 rounded"
-            style={{ width: `${85 + Math.random() * 15}%` }}
+            style={{ width: `${[96, 88, 100, 92, 85, 98, 90, 94][i]}%` }}
           />
         ))}
       </div>
@@ -93,20 +98,28 @@ function PostSkeleton() {
 // ---------------------------------------------------------------------------
 // Error state
 // ---------------------------------------------------------------------------
-function PostError() {
+function PostError({ notFound, onRetry }) {
   return (
-    <div className="flex justify-center items-center min-h-screen flex-col gap-3" role="alert">
+    <div className="flex justify-center items-center min-h-screen flex-col gap-3 px-4 text-center" role="alert">
       <FaExclamationTriangle className="text-red-500 text-5xl" />
-      <h1 className="text-xl font-medium">Failed to load post</h1>
-      <p className="text-sm text-gray-500 dark:text-gray-400">
-        The article may have been removed or the link is incorrect.
+      <h1 className="text-xl font-medium">{notFound ? 'Article not found' : 'This article didn\u2019t load'}</h1>
+      <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md">
+        {notFound
+          ? 'It may have been moved or unpublished, or the link is mistyped.'
+          : 'Check your connection and try again.'}
       </p>
-      <Button color="gray" onClick={() => window.location.reload()}>
-        Try Again
-      </Button>
+      <div className="flex gap-3">
+        {!notFound && <Button color="gray" onClick={onRetry}>Try again</Button>}
+        <Button as={Link} to="/search" color="light">Browse articles</Button>
+      </div>
     </div>
   );
 }
+
+PostError.propTypes = {
+  notFound: PropTypes.bool,
+  onRetry: PropTypes.func.isRequired,
+};
 
 // =========================================================================
 // Main component
@@ -114,15 +127,17 @@ function PostError() {
 export default function PostPage() {
   const { postSlug } = useParams();
 
+  const { currentUser } = useSelector((state) => state.user);
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState(null); // null | 'not-found' | 'failed'
+  const [reloadKey, setReloadKey] = useState(0);
   const [post, setPost] = useState(null);
   const [recommendedPosts, setRecommendedPosts] = useState([]);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [showBackToTop, setShowBackToTop] = useState(false);
+  const [liking, setLiking] = useState(false);
 
-  // Prevent double view-count increment in React StrictMode
-  const viewCounted = useRef(false);
+  // Count each post once per page load (StrictMode runs effects twice in dev)
+  const viewCounted = useRef(null);
 
   // ----- Fetch post by slug -----
   useEffect(() => {
@@ -131,24 +146,12 @@ export default function PostPage() {
     const fetchPost = async () => {
       try {
         setLoading(true);
-        setError(false);
-        viewCounted.current = false;
+        setError(null);
 
-        const data = await apiFetch(`/api/v1/posts/?slug=${postSlug}`);
-        const posts = extractPosts(data);
-
-        if (cancelled) return;
-
-        if (posts.length > 0) {
-          setPost(posts[0]);
-        } else {
-          setError(true);
-        }
+        const data = await apiFetch(`/api/v1/posts/by-slug/${encodeURIComponent(postSlug)}/`);
+        if (!cancelled) setPost(data);
       } catch (err) {
-        if (!cancelled) {
-          console.error('PostPage fetch error:', err);
-          setError(true);
-        }
+        if (!cancelled) setError(err.status === 404 ? 'not-found' : 'failed');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -156,16 +159,31 @@ export default function PostPage() {
 
     fetchPost();
     return () => { cancelled = true; };
-  }, [postSlug]);
+  }, [postSlug, reloadKey]);
 
-  // ----- Increment view count (fire-and-forget via retrieve endpoint) -----
+  // ----- Count a view (once per page load; the server de-duplicates too) -----
   useEffect(() => {
-    if (!post?._id || viewCounted.current) return;
-    viewCounted.current = true;
+    if (!post?._id || post.status !== 'published' || viewCounted.current === post._id) return;
+    viewCounted.current = post._id;
+    apiFetch(`/api/v1/posts/${post._id}/view/`, { method: 'POST' }).catch(() => {});
+  }, [post?._id, post?.status]);
 
-    // The retrieve endpoint atomically increments views
-    apiFetch(`/api/v1/posts/${post._id}/`).catch(() => {});
-  }, [post?._id]);
+  const toggleLike = useCallback(async () => {
+    if (!currentUser) {
+      navigate(`/sign-in?redirect=${encodeURIComponent(`/post/${postSlug}`)}`);
+      return;
+    }
+    if (liking || !post) return;
+    setLiking(true);
+    try {
+      const data = await apiFetch(`/api/v1/posts/${post._id}/like/`, { method: 'POST' });
+      setPost((prev) => ({ ...prev, likedByMe: data.liked, numberOfLikes: data.numberOfLikes }));
+    } catch {
+      // Leave the button as it was; the reader can try again
+    } finally {
+      setLiking(false);
+    }
+  }, [currentUser, liking, navigate, post, postSlug]);
 
   // ----- Fetch recommended posts (single API call) -----
   useEffect(() => {
@@ -188,68 +206,38 @@ export default function PostPage() {
     return () => { cancelled = true; };
   }, [post?._id]);
 
-  // ----- Scroll progress bar + back-to-top visibility -----
-  useEffect(() => {
-    let ticking = false;
-
-    const handleScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
-        const progress = scrollHeight <= clientHeight ? 0 : (scrollTop / (scrollHeight - clientHeight)) * 100;
-        setScrollProgress(progress);
-        setShowBackToTop(scrollTop > 400);
-        ticking = false;
-      });
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const scrollToTop = useCallback(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
   // ----- Derived values -----
   const authorName = getAuthorName(post?.user);
   const authorAvatar = post?.user?.profilePicture || post?.user?.profile_picture || DEFAULT_AVATAR;
-  const authorId = post?.user?.id || post?.user?._id || post?.userId;
   const categorySlug = post?.category_detail?.slug || post?.category || '';
   const categoryLabel = post?.category_detail?.name || formatCategoryLabel(post?.category);
+  const categoryClass = post?.category_detail?.color_class || getCategoryColorClass(categorySlug);
   const readingTime = post?.reading_time ?? 0;
   const publishDate = post?.publishedAt || post?.published_at || post?.createdAt || post?.created_at;
 
   // ----- Render states -----
   if (loading) return <PostSkeleton />;
-  if (error || !post) return <PostError />;
+  if (error || !post) {
+    return <PostError notFound={error === 'not-found'} onRetry={() => setReloadKey((k) => k + 1)} />;
+  }
 
   return (
     <>
       {/* SEO meta tags + JSON-LD structured data */}
       <PostSEO post={post} />
 
-      {/* Scroll progress indicator */}
-      <div
-        className="fixed top-0 left-0 h-1 bg-teal-500 z-50 transition-[width] duration-150"
-        style={{ width: `${scrollProgress}%` }}
-        role="progressbar"
-        aria-valuenow={Math.round(scrollProgress)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label="Reading progress"
-      />
+      <ReadingProgress />
 
-      {/* Back to top */}
-      {showBackToTop && (
-        <button
-          onClick={scrollToTop}
-          className="fixed bottom-8 right-8 p-3 bg-teal-500 text-white rounded-full shadow-lg hover:bg-teal-600 focus-visible:ring-2 focus-visible:ring-teal-400 transition-colors z-40"
-          aria-label="Scroll back to top"
-        >
-          <FiArrowUp size={20} />
-        </button>
+      {/* Staff previewing a post readers can't see yet */}
+      {post.status !== 'published' && (
+        <div className="bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-sm text-center px-4 py-2" role="status">
+          Preview: this post is <strong>{post.status}</strong>
+          {post.status === 'scheduled' && post.scheduled_for && (
+            <> and goes live {new Date(post.scheduled_for).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</>
+          )}
+          . Readers can&apos;t see it.{' '}
+          <Link to={`/update-post/${post._id}`} className="underline font-medium">Edit post</Link>
+        </div>
       )}
 
       <article className="flex flex-col max-w-6xl mx-auto min-h-screen bg-white dark:bg-brand-blue dark:text-gray-100">
@@ -257,14 +245,16 @@ export default function PostPage() {
         {/* ============ HEADER ============ */}
         <header className="px-4 pt-10 max-w-6xl mx-auto w-full text-center">
           {/* Category pill */}
-          <Link
-            to={`/search?category=${encodeURIComponent(categorySlug)}`}
-            className="inline-block mb-4"
-          >
-            <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${getCategoryColorClass(post?.category)}`}>
-              {categoryLabel}
-            </span>
-          </Link>
+          {categorySlug && (
+            <Link
+              to={`/search?category=${encodeURIComponent(categorySlug)}`}
+              className="inline-block mb-4"
+            >
+              <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${categoryClass}`}>
+                {categoryLabel}
+              </span>
+            </Link>
+          )}
 
           {/* Title */}
           <h1 className="text-3xl lg:text-4xl xl:text-5xl font-serif font-bold leading-tight">
@@ -289,12 +279,7 @@ export default function PostPage() {
               onError={(e) => { e.target.src = DEFAULT_AVATAR; }}
             />
             <div className="text-left">
-              <Link
-                to={`/user/${authorId}`}
-                className="font-medium text-sm hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
-              >
-                {authorName}
-              </Link>
+              <span className="font-medium text-sm">{authorName}</span>
               <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                 {publishDate && (
                   <time dateTime={new Date(publishDate).toISOString()}>
@@ -320,17 +305,27 @@ export default function PostPage() {
         </header>
 
         {/* ============ TOOLBAR (share) ============ */}
-        <div className="flex items-center justify-end px-4 py-3 border-b border-gray-200 dark:border-gray-700 mx-auto w-full max-w-6xl text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-gray-200 dark:border-gray-700 mx-auto w-full max-w-6xl text-sm">
+          <button
+            type="button"
+            onClick={toggleLike}
+            disabled={liking}
+            aria-pressed={Boolean(post.likedByMe)}
+            className={`flex items-center gap-2 rounded-full px-3 py-1.5 border transition-colors ${
+              post.likedByMe
+                ? 'border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                : 'border-gray-200 text-gray-600 hover:text-rose-600 dark:border-gray-600 dark:text-gray-300'
+            }`}
+          >
+            {post.likedByMe ? <FaHeart aria-hidden="true" /> : <FaRegHeart aria-hidden="true" />}
+            <span>{post.likedByMe ? 'Liked' : 'Like'}</span>
+            {post.numberOfLikes > 0 && <span className="tabular-nums">· {post.numberOfLikes}</span>}
+          </button>
           <SocialShareButtons post={post} />
         </div>
 
         {/* ============ CONTENT AREA ============ */}
         <div className="max-w-6xl mx-auto w-full px-4 mt-8 relative">
-          {/* TOC (full-width, collapsible on mobile) */}
-          <div className="mb-8">
-            <TableOfContents contentHtml={post.content} />
-          </div>
-
           {/* ============ HERO IMAGE ============ */}
           {post.image && (
             <figure className="mb-8 flex justify-center">
@@ -344,6 +339,11 @@ export default function PostPage() {
               />
             </figure>
           )}
+
+          {/* TOC (full-width, collapsible on mobile) */}
+          <div className="mb-8">
+            <TableOfContents contentHtml={post.content} />
+          </div>
 
           <PostContent html={post.content} />
 

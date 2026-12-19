@@ -146,6 +146,10 @@ DATABASES = {
         'OPTIONS': {
             'charset': 'utf8mb4',
         },
+        # Reuse connections across requests instead of a fresh MySQL
+        # handshake per request (matters with many concurrent learners).
+        'CONN_MAX_AGE': env.int('DB_CONN_MAX_AGE', default=60),
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
@@ -162,13 +166,27 @@ if 'test' in sys.argv:
 # ── Cache backend ──
 # Local-memory cache for development.  Switch to Redis/Memcached in production.
 # Used by @cache_page decorators in posts views.
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'ecodeed-cache',
-        'TIMEOUT': 300,  # 5 minutes default
+# Shared cache.  DRF throttles store their counters here, so with a per-process
+# LocMemCache each Gunicorn worker kept its own counters (limits were
+# effectively multiplied by the worker count).  The Redis that already runs
+# for Celery is used when REDIS_CACHE_URL is set (docker-compose sets it).
+REDIS_CACHE_URL = env('REDIS_CACHE_URL', default='')
+if REDIS_CACHE_URL and 'test' not in sys.argv:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_CACHE_URL,
+            'TIMEOUT': 300,
+        }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'ecodeed-cache',
+            'TIMEOUT': 300,  # 5 minutes default
+        }
+    }
 
 
 # Password validation
@@ -219,7 +237,8 @@ PAYSTACK_SECRET_KEY = env('PAYSTACK_SECRET_KEY')
 PAYSTACK_PUBLIC_KEY = env('PAYSTACK_PUBLIC_KEY')
 # Webhook secret is optional in development (only needed to verify
 # incoming Paystack webhook signatures in production).
-PAYSTACK_WEBHOOK_SECRET = env('PAYSTACK_WEBHOOK_SECRET', default='')
+PAYSTACK_WEBHOOK_SECRET = env('PAYSTACK_WEBHOOK_SECRET', default='')  # optional; webhook falls back to PAYSTACK_SECRET_KEY
+PAYSTACK_CURRENCY = env('PAYSTACK_CURRENCY', default='KES')
 # ------------------------------------------------------------------
 
 # Default primary key field type
@@ -314,7 +333,14 @@ BREVO_SENDER_NAME = env('BREVO_SENDER_NAME', default='Ecodeed')
 ADMIN_CONTACT_EMAIL = env('ADMIN_CONTACT_EMAIL', default='contact@ecodeed.co.ke')
 ADMIN_CONTACT_NAME = env('ADMIN_CONTACT_NAME', default='Ecodeed Team')
 
+# Password reset links (users/password_reset.py) expire after 2 hours
+PASSWORD_RESET_TIMEOUT = 60 * 60 * 2
+
 # Social Auth Settings
+# Firebase project whose ID tokens /api/v1/auth/google/ accepts (token `aud`).
+# Falls back to the frontend's VITE_ value, which the shared root .env defines.
+FIREBASE_PROJECT_ID = env('FIREBASE_PROJECT_ID', default=env('VITE_FIREBASE_PROJECT_ID', default=''))
+
 SOCIALACCOUNT_PROVIDERS = {
     'google': {
         'APP': {
@@ -598,6 +624,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'posts.publish_due_posts',
         'schedule': 60.0,  # every minute
     },
+    'dispatch-due-email-campaigns': {
+        'task': 'messages_app.dispatch_due_campaigns',
+        'schedule': 60.0,  # every minute
+    },
 }
 
 # Production-specific tuning for 2GB droplet
@@ -608,4 +638,4 @@ if not DEBUG:
     # Limit the queue depth (prevent massive memory buildup)
     # If more than this many tasks are pending, new submissions will block
     # until workers catch up. This is a safety valve for the 2GB droplet.
-    CELERYD_PREFETCH_MULTIPLIER = 1  # Workers only fetch 1 task at a time
+    CELERY_WORKER_PREFETCH_MULTIPLIER = 1  # Workers only fetch 1 task at a time

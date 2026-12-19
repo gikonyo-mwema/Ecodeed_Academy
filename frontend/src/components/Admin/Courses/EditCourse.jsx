@@ -92,6 +92,9 @@ export const EditCourse = () => {
           isPopular: course.is_popular || false,
           isFree: course.is_free || false,
           isLive: course.status === 'LIVE' || false,
+          status: course.status || 'DRAFT',
+          // Sent back on save so the API can reject edits made on a stale copy.
+          updatedAt: course.updated_at,
           hasCertificate: course.has_certificate || false,
           pacingType: course.pacing_type || 'self_paced',
           category: course.category || 'specialized',
@@ -238,10 +241,10 @@ export const EditCourse = () => {
     return () => clearInterval(interval);
   }, [formData, saveStatus, initialLoadComplete]);
 
-  const handleSubmit = async (e, { isLive = true } = {}) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (hasCriticalErrors) {
-      setError('Please resolve required field errors before publishing.');
+      setError('Please resolve required field errors before saving.');
       return;
     }
     setSaveStatus('saving');
@@ -265,7 +268,11 @@ export const EditCourse = () => {
         pacing_type: formData.pacingType || 'self_paced',
         target_audience: formData.targetAudience || [],
         price: Number(formData.price) || 0,
-        status: isLive ? 'LIVE' : 'DRAFT',
+        // Saving content never changes availability: status is managed from
+        // the Courses list. (Previously every save forced LIVE, publishing
+        // drafts and re-opening archived courses.)
+        status: formData.status || 'DRAFT',
+        expected_updated_at: formData.updatedAt,
         icon_name: formData.iconName  // Add icon_name for backend
       };
 

@@ -31,7 +31,7 @@ class PostSitemap(Sitemap):
     def items(self):
         return (
             Post.objects.filter(status=Post.Status.PUBLISHED)
-            .select_related("category_fk")
+            .select_related("category")
             .order_by("-published_at")
         )
 
