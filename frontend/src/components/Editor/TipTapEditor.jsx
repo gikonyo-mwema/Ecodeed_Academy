@@ -92,6 +92,8 @@ export default function TipTapEditor({
         strike: false,
         // Disable link — we add our own configured Link extension below
         link: false,
+        // Underline is added below
+        underline: false,
       }),
       Underline,
       TextAlign.configure({ types: ['heading', 'paragraph'] }),

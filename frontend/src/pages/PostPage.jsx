@@ -271,7 +271,7 @@ export default function PostPage() {
           {/* Author row */}
           <div className="flex items-center justify-center gap-3 mt-6">
             <img
-              src={authorAvatar}
+              src={authorAvatar} referrerPolicy="no-referrer"
               alt={authorName}
               className="w-10 h-10 rounded-full object-cover"
               width={40}

@@ -179,7 +179,8 @@ export default function LearningPlayer() {
   const [currentLesson, setCurrentLesson] = useState(null);
   const [currentModuleIndex, setCurrentModuleIndex] = useState(0);
   const [completedLessons, setCompletedLessons] = useState([]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [, setActiveTab] = useState('content');
   const [, setVideoProgress] = useState(0);
   const [showSidebar, setShowSidebar] = useState(window.innerWidth >= 768);
@@ -281,18 +282,23 @@ export default function LearningPlayer() {
     fetchContent();
 
     const handleResize = () => {
-      setShowSidebar(window.innerWidth >= 768 ? sidebarOpen : false);
+      const isDesktop = window.innerWidth >= 768;
+      setShowSidebar(isDesktop);
+      if (!isDesktop) setSidebarOpen(false);
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [slug, navigate, currentUser, isPreviewMode, sidebarOpen]);
+  }, [slug, navigate, currentUser, isPreviewMode]);
 
   const handleLessonSelect = (lesson, moduleIndex) => {
     setCurrentLesson(lesson);
     setCurrentModuleIndex(moduleIndex);
     setActiveTab('content');
     setVideoProgress(0);
-    if (window.innerWidth < 768) setShowSidebar(false);
+    if (window.innerWidth < 768) {
+      setShowSidebar(false);
+      setSidebarOpen(false);
+    }
   };
 
   useEffect(() => {
@@ -354,14 +360,28 @@ export default function LearningPlayer() {
   };
 
   const toggleSidebar = () => {
-    setShowSidebar(!showSidebar);
-    setSidebarOpen(!showSidebar);
+    if (window.innerWidth < 768) {
+      const open = !sidebarOpen;
+      setSidebarOpen(open);
+      setShowSidebar(open);
+      return;
+    }
+    setSidebarCollapsed((collapsed) => !collapsed);
   };
+
+  const isMobileViewport = window.innerWidth < 768;
+  const isSidebarCollapsed = sidebarCollapsed && !isMobileViewport;
+  const SidebarToggleIcon = isMobileViewport
+    ? (showSidebar ? HiX : HiMenu)
+    : (isSidebarCollapsed ? HiMenu : HiOutlineChevronLeft);
+  const sidebarToggleLabel = isMobileViewport
+    ? (showSidebar ? 'Close course navigation' : 'Open course navigation')
+    : (isSidebarCollapsed ? 'Expand course navigation' : 'Collapse course navigation');
 
   if (loading) return <LoadingSpinner fullScreen />;
   if (!course) return (
-    <div className="flex items-center justify-center min-h-screen" style={{ backgroundColor: brandColors.blue }}>
-      <div className="text-white text-center">
+    <div className="flex items-center justify-center min-h-screen bg-gray-50 dark:bg-gray-950">
+      <div className="text-gray-800 dark:text-white text-center">
         <p className="text-xl">Course content unavailable</p>
         <button 
           onClick={() => navigate('/dashboard')}
@@ -375,76 +395,113 @@ export default function LearningPlayer() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden" style={{ backgroundColor: brandColors.blue }}>
+    <div className="flex h-screen overflow-hidden bg-gray-50 dark:bg-gray-950">
       {/* Sidebar Overlay for Mobile */}
       {showSidebar && window.innerWidth < 768 && (
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 z-20"
-          onClick={() => setShowSidebar(false)}
+          onClick={() => {
+            setShowSidebar(false);
+            setSidebarOpen(false);
+          }}
         />
       )}
 
       {/* Sidebar - Curriculum */}
       <div 
+        id="learning-player-sidebar"
+        aria-label={`${course.title} course navigation`}
         className={`${showSidebar ? 'translate-x-0' : '-translate-x-full'} 
-          fixed md:relative md:translate-x-0 w-80 lg:w-96 h-full 
-          transition-transform duration-300 ease-in-out z-30
-          flex flex-col overflow-hidden shadow-2xl`}
-        style={{ backgroundColor: '#FFFFFF' }}
+          fixed md:relative md:translate-x-0 w-72 ${isSidebarCollapsed ? 'md:w-16' : 'md:w-72'} h-full
+          transition-[width,transform] duration-300 ease-in-out z-30
+          flex flex-col overflow-hidden shadow-2xl bg-white dark:bg-gray-900`}
       >
-        {/* Sidebar Header */}
-        <div className="p-6 border-b" style={{ borderColor: 'rgba(0,0,0,0.1)' }}>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-bold text-lg truncate text-gray-800">{course.title}</h2>
+        {isSidebarCollapsed ? (
+          <div className="flex justify-center p-2 border-b border-gray-200 dark:border-gray-700">
             <button
               onClick={() => navigate('/dashboard')}
-              className="px-3 py-1 text-sm rounded-lg transition-colors"
-              style={{ 
-                backgroundColor: 'rgba(0,0,0,0.08)',
-                color: '#333'
-              }}
+              aria-label="Exit course player"
+              title="Exit course player"
+              className="p-2 rounded-lg text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
             >
-              Exit
+              <HiOutlineChevronLeft className="w-5 h-5" />
             </button>
           </div>
-          
-          {/* Progress Bar */}
-          <div className="space-y-2">
-            <div className="flex justify-between text-sm">
-              <span style={{ color: brandColors.yellow }}>Your progress</span>
-              <span className="text-gray-800">{progressPercentage}%</span>
+        ) : (
+          <div className="p-5 border-b border-gray-200 dark:border-gray-700">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-bold text-lg truncate text-gray-800 dark:text-white">{course.title}</h2>
+              <button
+                onClick={() => navigate('/dashboard')}
+                className="px-3 py-1 text-sm rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-100 dark:hover:bg-gray-600"
+              >
+                Exit
+              </button>
             </div>
-            <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-              <div 
-                className="h-full rounded-full transition-all duration-300"
-                style={{ width: `${progressPercentage}%`, backgroundColor: brandColors.green }}
-              />
+
+            <div className="space-y-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-brand-green dark:text-brand-yellow">Your progress</span>
+                <span className="text-gray-800 dark:text-gray-200">{progressPercentage}%</span>
+              </div>
+              <div className="h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercentage}%`, backgroundColor: brandColors.green }}
+                />
+              </div>
             </div>
           </div>
-        </div>
-        
-        {/* Module List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar">
+        )}
+
+        {isSidebarCollapsed ? (
+          <div className="flex-1 overflow-y-auto py-3">
+            <div className="flex flex-col items-center gap-2">
+              {course.modules?.map((module, mIndex) => (
+                <button
+                  key={module.id}
+                  type="button"
+                  aria-label={`Expand ${module.title}`}
+                  title={module.title}
+                  onClick={() => {
+                    setCurrentModuleIndex(mIndex);
+                    setExpandedWeek(mIndex);
+                    setExpandedSection('lessons');
+                    setSidebarCollapsed(false);
+                  }}
+                  className={`p-2.5 rounded-lg ${
+                    mIndex === currentModuleIndex
+                      ? 'bg-brand-green/10 text-brand-green dark:bg-brand-green/20 dark:text-green-300'
+                      : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  <HiOutlineBookOpen className="w-5 h-5" />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto custom-scrollbar">
           {course.modules?.map((module, mIndex) => {
             const moduleLessons = module.lessons || [];
             const isCurrentModule = mIndex === currentModuleIndex;
             const isWeekExpanded = expandedWeek === mIndex;
             
             return (
-              <div key={module.id} className="border-b" style={{ borderColor: 'rgba(0,0,0,0.1)' }}>
+              <div key={module.id} className="border-b border-gray-200 dark:border-gray-700">
                 {/* Week Header */}
                 <button
                   onClick={() => {
                     setExpandedWeek(isWeekExpanded ? -1 : mIndex);
                     setCurrentModuleIndex(mIndex);
                   }}
-                  className={`w-full px-6 py-4 text-left transition-colors ${
-                    isCurrentModule ? 'bg-gray-50' : 'hover:bg-gray-25'
+                  className={`w-full px-6 py-4 text-left ${
+                    isCurrentModule ? 'bg-gray-50 dark:bg-gray-800' : 'hover:bg-gray-50 dark:hover:bg-gray-800'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <p className="font-medium text-gray-800">{module.title}</p>
-                    <span className="text-gray-400">
+                    <p className="font-medium text-gray-800 dark:text-gray-100">{module.title}</p>
+                    <span className="text-gray-500 dark:text-gray-400">
                       {isWeekExpanded ? '−' : '+'}
                     </span>
                   </div>
@@ -452,20 +509,19 @@ export default function LearningPlayer() {
 
                 {/* Week Sections */}
                 {isWeekExpanded && (
-                  <div className="bg-gray-25 border-t" style={{ borderColor: 'rgba(0,0,0,0.1)' }}>
+                  <div className="bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
                     {/* Lessons Section */}
                     <div>
                       <button
                         onClick={() => setExpandedSection(expandedSection === 'lessons' ? '' : 'lessons')}
-                        className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-50 transition-colors text-sm font-medium"
-                        style={{ color: brandColors.blue }}
+                        className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium text-brand-blue dark:text-gray-100"
                       >
                         <span>📚 Lessons ({moduleLessons.length})</span>
-                        <span className="text-gray-400">{expandedSection === 'lessons' ? '−' : '+'}</span>
+                        <span className="text-gray-500 dark:text-gray-400">{expandedSection === 'lessons' ? '−' : '+'}</span>
                       </button>
                       
                       {expandedSection === 'lessons' && (
-                        <div className="bg-white">
+                        <div className="bg-white dark:bg-gray-900">
                           {moduleLessons.map((lesson) => {
                             const isCompleted = isLessonCompleted(lesson.id);
                             const isActive = currentLesson?.id === lesson.id;
@@ -477,8 +533,8 @@ export default function LearningPlayer() {
                                   handleLessonSelect(lesson, mIndex);
                                   setExpandedSection('');
                                 }}
-                                className={`w-full text-left px-12 py-2.5 text-sm flex items-start gap-3 transition-all border-l-4
-                                  ${isActive ? 'bg-gray-100 border-green-500' : 'border-transparent hover:bg-gray-50'}`}
+                                className={`w-full text-left px-12 py-2.5 text-sm flex items-start gap-3 border-l-4
+                                  ${isActive ? 'bg-gray-100 dark:bg-gray-700 border-green-500' : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-800'}`}
                               >
                                 <div className="mt-0.5 flex-shrink-0">
                                   {isCompleted ? (
@@ -486,11 +542,11 @@ export default function LearningPlayer() {
                                       <span className="text-white text-xs">✓</span>
                                     </div>
                                   ) : (
-                                    <div className="w-4 h-4 rounded-full border-2" style={{ borderColor: 'rgba(0,0,0,0.2)' }} />
+                                    <div className="w-4 h-4 rounded-full border-2 border-gray-300 dark:border-gray-600" />
                                   )}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                  <p className={`truncate ${isActive ? 'text-gray-800 font-medium' : 'text-gray-600'}`}>
+                                  <p className={`truncate ${isActive ? 'text-gray-800 dark:text-white font-medium' : 'text-gray-600 dark:text-gray-300'}`}>
                                     {lesson.title}
                                   </p>
                                 </div>
@@ -506,22 +562,21 @@ export default function LearningPlayer() {
                       <div>
                         <button
                           onClick={() => setExpandedSection(expandedSection === 'resources' ? '' : 'resources')}
-                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-50 transition-colors text-sm font-medium border-t"
-                          style={{ borderColor: 'rgba(0,0,0,0.1)', color: brandColors.blue }}
+                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium border-t border-gray-200 dark:border-gray-700 text-brand-blue dark:text-gray-100"
                         >
                           <span>📄 Resources ({module.resources.length})</span>
-                          <span className="text-gray-400">{expandedSection === 'resources' ? '−' : '+'}</span>
+                          <span className="text-gray-500 dark:text-gray-400">{expandedSection === 'resources' ? '−' : '+'}</span>
                         </button>
                         
                         {expandedSection === 'resources' && (
-                          <div className="bg-white px-8 py-2">
+                          <div className="bg-white dark:bg-gray-900 px-8 py-2">
                             {module.resources.map((resource, idx) => (
                               <a
                                 key={idx}
                                 href={resource.file_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="block py-2 text-sm text-gray-600 hover:text-gray-800 truncate transition-colors"
+                                className="block py-2 text-sm text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white truncate"
                               >
                                 📎 {resource.title}
                               </a>
@@ -536,17 +591,16 @@ export default function LearningPlayer() {
                       <div>
                         <button
                           onClick={() => setExpandedSection(expandedSection === 'assignments' ? '' : 'assignments')}
-                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-50 transition-colors text-sm font-medium border-t"
-                          style={{ borderColor: 'rgba(0,0,0,0.1)', color: brandColors.blue }}
+                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium border-t border-gray-200 dark:border-gray-700 text-brand-blue dark:text-gray-100"
                         >
                           <span>✓ Assignments ({module.assignments.length})</span>
-                          <span className="text-gray-400">{expandedSection === 'assignments' ? '−' : '+'}</span>
+                          <span className="text-gray-500 dark:text-gray-400">{expandedSection === 'assignments' ? '−' : '+'}</span>
                         </button>
                         
                         {expandedSection === 'assignments' && (
-                          <div className="bg-white px-8 py-2">
+                          <div className="bg-white dark:bg-gray-900 px-8 py-2">
                             {module.assignments.map((assignment, idx) => (
-                              <div key={idx} className="py-2 text-sm text-gray-600 truncate">
+                              <div key={idx} className="py-2 text-sm text-gray-600 dark:text-gray-300 truncate">
                                 📋 {assignment.title}
                               </div>
                             ))}
@@ -560,17 +614,16 @@ export default function LearningPlayer() {
                       <div>
                         <button
                           onClick={() => setExpandedSection(expandedSection === 'livesessions' ? '' : 'livesessions')}
-                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-50 transition-colors text-sm font-medium border-t"
-                          style={{ borderColor: 'rgba(0,0,0,0.1)', color: brandColors.blue }}
+                          className="w-full px-8 py-3 text-left flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium border-t border-gray-200 dark:border-gray-700 text-brand-blue dark:text-gray-100"
                         >
                           <span>🎥 Live Sessions ({module.live_sessions.length})</span>
-                          <span className="text-gray-400">{expandedSection === 'livesessions' ? '−' : '+'}</span>
+                          <span className="text-gray-500 dark:text-gray-400">{expandedSection === 'livesessions' ? '−' : '+'}</span>
                         </button>
                         
                         {expandedSection === 'livesessions' && (
-                          <div className="bg-white px-8 py-2">
+                          <div className="bg-white dark:bg-gray-900 px-8 py-2">
                             {module.live_sessions.map((session, idx) => (
-                              <div key={idx} className="py-2 text-sm text-gray-600 truncate">
+                              <div key={idx} className="py-2 text-sm text-gray-600 dark:text-gray-300 truncate">
                                 🎤 {session.title}
                               </div>
                             ))}
@@ -583,39 +636,38 @@ export default function LearningPlayer() {
               </div>
             );
           })}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden bg-white">
+      <div className="flex-1 flex flex-col h-full overflow-hidden bg-gray-50 dark:bg-gray-950">
         {/* Top Bar */}
-        <div className="px-6 py-4 border-b flex items-center justify-between bg-white">
+        <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between bg-white dark:bg-gray-900">
           <div className="flex items-center gap-4">
             <button
               onClick={toggleSidebar}
-              className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+              aria-label={sidebarToggleLabel}
+              aria-controls="learning-player-sidebar"
+              aria-expanded={isMobileViewport ? showSidebar : !isSidebarCollapsed}
+              className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
             >
-              {showSidebar ? <HiX className="w-5 h-5" style={{ color: brandColors.blue }} /> : <HiMenu className="w-5 h-5" style={{ color: brandColors.blue }} />}
+              <SidebarToggleIcon className="w-5 h-5 text-brand-blue dark:text-gray-200" />
             </button>
             <div className="hidden md:block">
-              <p className="text-sm" style={{ color: brandColors.green }}>{currentModule?.title}</p>
-              <p className="font-medium" style={{ color: brandColors.blue }}>{currentLesson?.title}</p>
+              <p className="text-sm text-brand-green dark:text-brand-yellow">{currentModule?.title}</p>
+              <p className="font-medium text-brand-blue dark:text-gray-100">{currentLesson?.title}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
             {isPreviewMode && (
               <span
-                className="text-xs px-2 py-1 rounded-full border"
-                style={{
-                  color: brandColors.blue,
-                  borderColor: 'rgba(5,24,54,0.2)',
-                  backgroundColor: 'rgba(248,191,15,0.2)',
-                }}
+                className="text-xs px-2 py-1 rounded-full border border-brand-blue/20 bg-brand-yellow/20 text-brand-blue dark:border-brand-yellow/30 dark:text-brand-yellow"
               >
                 Preview Mode
               </span>
             )}
-            <span className="text-sm text-gray-500">
+            <span className="text-sm text-gray-600 dark:text-gray-400">
               {currentLessonIndex + 1} / {allLessons.length}
             </span>
           </div>
@@ -626,45 +678,40 @@ export default function LearningPlayer() {
           <div className="max-w-4xl mx-auto px-6 py-8">
             {/* Lesson Header */}
             <div className="mb-8">
-              <h1 className="text-2xl font-bold mb-2" style={{ color: brandColors.blue }}>
+              <h1 className="text-2xl font-bold mb-2 text-brand-blue dark:text-white">
                 {currentLesson?.title}
               </h1>
             </div>
 
             {/* Lesson Description / Introduction — read first */}
-            <div className="prose max-w-none mb-12">
+            <div className="prose dark:prose-invert max-w-none mb-12 text-gray-700 dark:text-gray-200">
               {currentLesson?.content ? (
                 <div 
-                  className="lesson-content text-gray-700 dark:text-gray-100"
+                  className="lesson-content"
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(currentLesson.content) }}
                 />
               ) : (
-                <div className="text-center py-12 text-gray-500">
+                <div className="text-center py-12 text-gray-600 dark:text-gray-400">
                   <HiOutlineBookOpen className="w-12 h-12 mx-auto mb-4 opacity-30" />
                   <p>No additional content for this lesson.</p>
                 </div>
               )}
             </div>
 
-            {/* Video Player — watch after reading */}
-            <div className="mb-12">
-              <h2 className="text-xl font-semibold mb-4" style={{ color: brandColors.blue }}>Watch the Video</h2>
-              <div className="mb-3">
-                {currentLesson?.video_url ? (
-                  canPlayWithReactPlayer ? (
-                    <span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-700">Video playback: ready in player</span>
+            {currentLesson?.video_url && (
+              <div className="mb-12">
+                <h2 className="text-xl font-semibold mb-4 text-brand-blue dark:text-white">Watch the Video</h2>
+                <div className="mb-3">
+                  {canPlayWithReactPlayer ? (
+                    <span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200">Video playback: ready in player</span>
                   ) : fallbackEmbedUrl ? (
-                    <span className="text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700">Video playback: fallback embed mode</span>
+                    <span className="text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200">Video playback: fallback embed mode</span>
                   ) : (
-                    <span className="text-xs px-2 py-1 rounded-full bg-red-100 text-red-700">Video playback: external tab only</span>
-                  )
-                ) : (
-                  <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-700">No video attached to this lesson</span>
-                )}
-              </div>
-              <div className="bg-black relative w-full" style={{ height: 'min(56.25vw, 405px)', aspectRatio: '16/9' }}>
-                {currentLesson?.video_url ? (
-                  canPlayWithReactPlayer ? (
+                    <span className="text-xs px-2 py-1 rounded-full bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200">Video playback: external tab only</span>
+                  )}
+                </div>
+                <div className="bg-black relative w-full" style={{ height: 'min(56.25vw, 405px)', aspectRatio: '16/9' }}>
+                  {canPlayWithReactPlayer ? (
                     <ReactPlayer
                       url={playerUrl}
                       width="100%"
@@ -707,32 +754,21 @@ export default function LearningPlayer() {
                         </a>
                       </div>
                     </div>
-                  )
-                ) : (
-                  <div className="flex items-center justify-center h-full" style={{ backgroundColor: brandColors.blue }}>
-                    <div className="text-center text-white">
-                      <HiOutlineBookOpen className="w-20 h-20 mx-auto mb-4 opacity-50" />
-                      <p className="text-2xl font-light mb-2">Reading Material Only</p>
-                      <p className="text-sm opacity-75">This lesson does not have a video</p>
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-              
-              {/* Space after video */}
-            </div>
+            )}
 
             {/* Navigation */}
-            <div className="mt-12 pt-6 border-t" style={{ borderColor: '#E5E7EB' }}>
+            <div className="mt-12 pt-6 border-t border-gray-200 dark:border-gray-700">
               <div className="flex flex-col sm:flex-row justify-between gap-4">
                 <button
                   onClick={goToPreviousLesson}
                   disabled={currentLessonIndex <= 0}
-                  className={`px-6 py-3 rounded-lg flex items-center justify-center gap-2 transition-all
-                    ${currentLessonIndex <= 0 
-                      ? 'opacity-50 cursor-not-allowed bg-gray-100 text-gray-400' 
-                      : 'border hover:bg-gray-50'}`}
-                  style={{ borderColor: '#E5E7EB', color: brandColors.blue }}
+                  className={`px-6 py-3 rounded-lg flex items-center justify-center gap-2
+                    ${currentLessonIndex <= 0
+                      ? 'cursor-not-allowed bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+                      : 'border border-gray-300 dark:border-gray-600 text-brand-blue dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
                 >
                   <HiOutlineChevronLeft className="w-5 h-5" />
                   Previous Lesson
@@ -740,9 +776,9 @@ export default function LearningPlayer() {
 
                 <button
                   onClick={markComplete}
-                  className={`px-8 py-3 rounded-lg flex items-center justify-center gap-2 transition-all
-                    ${isLessonCompleted(currentLesson?.id) 
-                      ? 'bg-green-100 text-green-700 cursor-default' 
+                  className={`px-8 py-3 rounded-lg flex items-center justify-center gap-2
+                    ${isLessonCompleted(currentLesson?.id)
+                      ? 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200 cursor-default'
                       : 'text-white hover:opacity-90'}`}
                   style={{ backgroundColor: isLessonCompleted(currentLesson?.id) ? undefined : brandColors.green }}
                   disabled={isLessonCompleted(currentLesson?.id)}
@@ -758,15 +794,20 @@ export default function LearningPlayer() {
         <style>{`
           .lesson-content,
           .lesson-content * {
-            color: inherit;
+            color: inherit !important;
+            background-color: transparent !important;
+          }
+
+          .lesson-content a {
+            color: #075985 !important;
           }
 
           .dark .lesson-content a {
-            color: #93c5fd;
+            color: #93c5fd !important;
           }
 
           .dark .lesson-content strong {
-            color: #ffffff;
+            color: #ffffff !important;
           }
 
           .custom-scrollbar::-webkit-scrollbar {
@@ -775,12 +816,21 @@ export default function LearningPlayer() {
           .custom-scrollbar::-webkit-scrollbar-track {
             background: rgba(0, 0, 0, 0.05);
           }
+          .dark .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+          }
           .custom-scrollbar::-webkit-scrollbar-thumb {
             background: rgba(0, 0, 0, 0.15);
             border-radius: 3px;
           }
+          .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.2);
+          }
           .custom-scrollbar::-webkit-scrollbar-thumb:hover {
             background: rgba(0, 0, 0, 0.25);
+          }
+          .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.35);
           }
         `}</style>
       </div>

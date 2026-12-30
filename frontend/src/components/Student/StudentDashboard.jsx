@@ -78,6 +78,9 @@ export default function StudentDashboard() {
   const [activeSection, setActiveSection] = useState('weeks'); // weeks | overview | assignments | etc.
   const [loading, setLoading] = useState(true);               // Initial data loading state
   const [tab, setTab] = useState('my-courses');                // my-courses | profile | course-{id}-{section}
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 768
+  );
 
   // ════════════════ WEEK/LESSON STATE ════════════════
   // These manage granular navigation within a course's structured content
@@ -412,7 +415,7 @@ export default function StudentDashboard() {
     <div className="min-h-screen flex flex-col md:flex-row bg-gray-50 dark:bg-gray-900">
       {/* ════════ LEFT SIDEBAR ════════ */}
       {/* Manages course selection, week navigation, and tab switching */}
-      <div className="md:w-72 flex-shrink-0">
+      <div className={`flex-shrink-0 transition-[width] duration-300 ${sidebarCollapsed ? 'md:w-20' : 'md:w-72'}`}>
         <StudentSidebar
           enrolledCourses={enrolledCourses}
           activeCourse={activeCourse}
@@ -426,6 +429,7 @@ export default function StudentDashboard() {
           onWeekSectionChange={(s) => setWeekSection(s)}
           onLessonSelect={(id) => { setWeekSection('lessons'); setActiveLessonId(id); }}
           onBackToWeeks={handleBackToWeeks}
+          onCollapsedChange={setSidebarCollapsed}
         />
       </div>
 

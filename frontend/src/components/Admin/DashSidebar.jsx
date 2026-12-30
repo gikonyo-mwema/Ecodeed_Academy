@@ -10,7 +10,7 @@
  * @author Gikonyo Mwema
  */
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Sidebar, Tooltip } from "flowbite-react";
 import { 
   HiUser, 
@@ -20,6 +20,7 @@ import {
   HiAnnotation,  
   HiClipboardCheck,
   HiAcademicCap,
+  HiShoppingBag,
   HiOutlineViewGrid,
   HiMail,
   HiChartPie,
@@ -106,6 +107,7 @@ export default function DashSidebar() {
   // These tabs only appear for users with isAdmin=true
   const adminTabs = [
     { id: "posts", name: "Posts", icon: HiDocumentText },
+    { id: "enrollments", name: "Enrollments", icon: HiShoppingBag },
     { id: "users", name: "Users", icon: HiOutlineUserGroup },
     { id: "comments", name: "Comments", icon: HiAnnotation },
     { id: "newsletter", name: "Newsletter", icon: HiMail },

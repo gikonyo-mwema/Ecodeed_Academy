@@ -246,7 +246,7 @@ export default function CourseDetailView({ course, onBack }) {
         <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-700/50">
           {instructorPhoto ? (
             <img
-              src={instructorPhoto}
+              src={instructorPhoto} referrerPolicy="no-referrer"
               alt={instructorName}
               className="h-10 w-10 rounded-full object-cover"
             />
@@ -305,7 +305,7 @@ export default function CourseDetailView({ course, onBack }) {
             <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center dark:border-gray-700 dark:bg-gray-700/40">
               {instructorPhoto ? (
                 <img
-                  src={instructorPhoto}
+                  src={instructorPhoto} referrerPolicy="no-referrer"
                   alt={instructorName}
                   className="h-16 w-16 rounded-full object-cover"
                 />

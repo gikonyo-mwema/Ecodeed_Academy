@@ -53,6 +53,7 @@ export default function StudentSidebar({
   onWeekSectionChange,
   onLessonSelect,
   onBackToWeeks,
+  onCollapsedChange,
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,7 +62,9 @@ export default function StudentSidebar({
   const { currentUser } = useSelector((state) => state.user);
   
   const [tab, setTab] = useState(activeTab);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 768
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedCourse, setExpandedCourse] = useState(activeCourse?.id || null);
 
@@ -72,6 +75,10 @@ export default function StudentSidebar({
       setTab(tabFromUrl);
     }
   }, [location.search]);
+
+  useEffect(() => {
+    onCollapsedChange?.(collapsed);
+  }, [collapsed, onCollapsedChange]);
 
   useEffect(() => {
     if (activeCourse?.id) {
@@ -130,9 +137,9 @@ export default function StudentSidebar({
 
       {/* Main sidebar component with responsive design */}
       <Sidebar 
-        className={`w-full md:w-72 fixed md:relative z-40 transition-all duration-300 h-screen ${
+        className={`w-full fixed md:relative z-40 transition-all duration-300 h-screen ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        } ${collapsed ? 'md:w-20' : ''}`}
+        } ${collapsed ? 'md:w-20' : 'md:w-72'}`}
         collapsed={collapsed}
       >
         <Sidebar.Items className="h-full overflow-y-auto">
@@ -437,37 +444,41 @@ export default function StudentSidebar({
               </>
             )}
 
-            {/* Sign out option */}
+            {/* Week view uses the bottom slot for the sidebar toggle. */}
             <div className="mt-auto pt-4 border-t border-gray-200 dark:border-gray-600">
-              <Tooltip content="Sign Out" placement="right" trigger={collapsed ? "hover" : null}>
-                <Sidebar.Item
-                  icon={HiArrowSmRight}
-                  onClick={handleSignOut}
-                  as="button"
-                  type="button"
-                  className="cursor-pointer"
+              {activeWeek ? (
+                <Tooltip
+                  content={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                  placement="right"
+                  trigger={collapsed ? "hover" : null}
                 >
-                  {!collapsed && "Sign Out"}
-                </Sidebar.Item>
-              </Tooltip>
+                  <button
+                    onClick={toggleSidebar}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700 ${
+                      collapsed ? "justify-center" : ""
+                    }`}
+                    aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                  >
+                    <HiArrowSmRight className={`h-5 w-5 shrink-0 ${collapsed ? "" : "rotate-180"}`} />
+                    {!collapsed && "Collapse sidebar"}
+                  </button>
+                </Tooltip>
+              ) : (
+                <Tooltip content="Sign Out" placement="right" trigger={collapsed ? "hover" : null}>
+                  <Sidebar.Item
+                    icon={HiArrowSmRight}
+                    onClick={handleSignOut}
+                    as="button"
+                    type="button"
+                    className="cursor-pointer"
+                  >
+                    {!collapsed && "Sign Out"}
+                  </Sidebar.Item>
+                </Tooltip>
+              )}
             </div>
           </Sidebar.ItemGroup>
         </Sidebar.Items>
-
-        {/* Desktop collapse toggle button */}
-        {!mobileOpen && (
-          <button 
-            onClick={toggleSidebar}
-            className="hidden md:block absolute -right-3 top-1/2 transform -translate-y-1/2 bg-gray-200 dark:bg-gray-700 rounded-full p-1 shadow-md"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {collapsed ? (
-              <HiArrowSmRight className="w-5 h-5 rotate-180" />
-            ) : (
-              <HiArrowSmRight className="w-5 h-5" />
-            )}
-          </button>
-        )}
       </Sidebar>
 
       {/* Mobile overlay to close sidebar when clicking outside */}

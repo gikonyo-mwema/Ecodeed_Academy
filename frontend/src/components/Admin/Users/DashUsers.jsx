@@ -272,7 +272,7 @@ export default function DashUsers() {
                     <div className="flex items-center gap-3">
                       {user.profilePicture ? (
                         <img
-                          src={user.profilePicture}
+                          src={user.profilePicture} referrerPolicy="no-referrer"
                           alt=""
                           className="w-10 h-10 rounded-full object-cover flex-shrink-0"
                           onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }}

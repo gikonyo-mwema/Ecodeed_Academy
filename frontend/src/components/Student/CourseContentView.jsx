@@ -164,7 +164,7 @@ export default function CourseContentView({ course, activeSection = 'overview', 
         </Card>
         <Card className="text-center hover:shadow-lg transition-shadow">
           <Avatar
-            img={instructorAvatar}
+            img={instructorAvatar ? (props) => <img {...props} src={instructorAvatar} referrerPolicy="no-referrer" /> : undefined}
             rounded
             size="lg"
             className="mx-auto mb-2"

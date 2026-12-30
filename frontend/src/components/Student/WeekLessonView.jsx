@@ -166,7 +166,7 @@ export default function WeekLessonView({
     }
 
     return (
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="w-full max-w-6xl mx-auto space-y-6">
         {/* Lesson Title */}
         <div>
           <p className="text-sm text-brand-green dark:text-brand-green/80 font-medium mb-1">
@@ -188,7 +188,7 @@ export default function WeekLessonView({
 
         {/* Video Player — watch after reading */}
         {currentLesson.video_url && (
-          <div className="aspect-video rounded-xl overflow-hidden bg-black">
+          <div className="mx-auto aspect-video w-full max-w-4xl rounded-xl overflow-hidden bg-black">
             {canPlayWithReactPlayer ? (
               <ReactPlayer
                 url={playerUrl}
@@ -492,12 +492,12 @@ export default function WeekLessonView({
       )}
 
       {/* Week Header Bar */}
-      <div className="bg-brand-green rounded-xl px-6 py-4 text-white flex items-center justify-between">
-        <div>
+      <div className="bg-brand-green rounded-xl px-6 py-4 text-white flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <p className="text-white/70 text-sm font-medium">Week {week?.week_number}</p>
-          <h1 className="text-xl font-bold">{week?.title}</h1>
+          <h1 className="text-xl font-bold break-words">{week?.title}</h1>
         </div>
-        <div className="text-sm text-white/80">
+        <div className="self-start shrink-0 rounded-full bg-white/10 px-3 py-1.5 text-sm text-white/90 whitespace-nowrap sm:self-auto">
           {week?.completed_count}/{week?.total_count} lessons completed
         </div>
       </div>

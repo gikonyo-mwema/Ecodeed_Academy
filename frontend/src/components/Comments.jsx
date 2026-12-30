@@ -154,7 +154,7 @@ export default function Comment({ comment, onLike, onEdit, onDelete, onReply }) 
     <div className={`flex gap-3 text-sm ${isReply ? 'pt-4' : 'p-4 border-b border-gray-200 dark:border-gray-700'}`}>
       <img
         className={`${isReply ? 'w-8 h-8' : 'w-10 h-10'} rounded-full bg-gray-200 object-cover flex-shrink-0`}
-        src={user.profilePicture || DEFAULT_AVATAR}
+        src={user.profilePicture || DEFAULT_AVATAR} referrerPolicy="no-referrer"
         alt=""
         onError={(e) => { e.target.src = DEFAULT_AVATAR; }}
       />

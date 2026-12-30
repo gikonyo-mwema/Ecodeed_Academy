@@ -286,14 +286,14 @@ function CourseCard({ course, category, index }) {
             {course.isFree ? (
               <span className="text-green-600 dark:text-green-400">Free</span>
             ) : (
-              <span>Ksh {Number(course.price || 0).toLocaleString()}</span>
+              <span>KES {Number(course.price || 0).toLocaleString()}</span>
             )}
           </div>
           <Link to={`/courses/${course.slug}`} className="w-auto">
             <Button
               color="none"
               size="sm"
-              className="!bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 !text-white !border-0 !font-bold !shadow-md hover:!shadow-lg !transition-all !duration-200 px-3"
+              className="!bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 !text-white !border-0 !font-bold !shadow-md hover:!shadow-lg !transition-all !duration-200 px-3 max-sm:!h-11 max-sm:!px-2 max-sm:[&>span]:!px-2 max-sm:[&>span]:!text-xs"
             >
               View More →
             </Button>

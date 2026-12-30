@@ -541,7 +541,7 @@ export default function CourseDetails() {
                   <div className="relative">
                     <div
                       id="course-description"
-                      className={`prose max-w-none dark:prose-invert prose-p:leading-relaxed ${
+                      className={`prose max-w-none dark:prose-invert dark:!text-white dark:[&_*]:!text-white prose-p:leading-relaxed ${
                         descriptionIsLong && !showFullDescription ? 'max-h-72 overflow-hidden' : ''
                       }`}
                       dangerouslySetInnerHTML={{ __html: descriptionHtml }}
@@ -753,7 +753,7 @@ export default function CourseDetails() {
                 <div className="flex items-start gap-4">
                   {instructorPhoto ? (
                     <img
-                      src={instructorPhoto}
+                      src={instructorPhoto} referrerPolicy="no-referrer"
                       alt={instructorName}
                       className="w-16 h-16 rounded-full object-cover flex-shrink-0"
                     />
@@ -785,7 +785,10 @@ export default function CourseDetails() {
       {/* Payment Modal */}
       <PaymentModal
         show={showPaymentModal}
-        onClose={() => setShowPaymentModal(false)}
+        onClose={(paid) => {
+          setShowPaymentModal(false);
+          if (paid) goToCourse();
+        }}
         course={course}
         user={currentUser}
         onSuccess={() => {

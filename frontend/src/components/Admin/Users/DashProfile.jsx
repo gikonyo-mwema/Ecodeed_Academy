@@ -196,7 +196,7 @@ export default function DashProfile() {
             />
           )}
           <img
-            src={imageFileUrl || currentUser?.profile_picture}
+            src={imageFileUrl || currentUser?.profile_picture} referrerPolicy="no-referrer"
             alt={`Profile picture of ${currentUser?.first_name || currentUser?.username || 'user'}`}
             className={`rounded-full w-full h-full object-cover border-8 border-[lightgray] ${
               imageFileUploadProgress > 0 && imageFileUploadProgress < 100 && 'opacity-60'

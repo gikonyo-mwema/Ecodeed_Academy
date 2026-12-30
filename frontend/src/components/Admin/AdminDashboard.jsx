@@ -24,6 +24,7 @@ import DashServices from './Services/DashServices';
 import DashAboutUs from './DashAboutUs';
 import DashLeads from './Leads/DashLeads';
 import DashInstructors from './Courses/DashInstructors';
+import DashEnrollments from './Courses/DashEnrollments';
 import MyStudents from './Courses/MyStudents';
 import MyEarnings from './Courses/MyEarnings';
 
@@ -32,6 +33,7 @@ const TABS = {
   dash:          { Component: DashboardComponent, admin: true, instructor: true },
   profile:       { Component: DashProfile,        admin: true, instructor: true },
   courses:       { Component: DashCourses,        admin: true, instructor: true },
+  enrollments:   { Component: DashEnrollments,    admin: true },
   'my-students': { Component: MyStudents,                      instructor: true },
   'my-earnings': { Component: MyEarnings,                      instructor: true },
   instructors:   { Component: DashInstructors,    admin: true },

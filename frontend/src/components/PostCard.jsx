@@ -192,7 +192,7 @@ export default function PostCard({ post, isCompact = false, isLoading = false, c
           {/* Author */}
           <span className="flex items-center gap-1.5 min-w-0">
             <img
-              src={authorAvatar}
+              src={authorAvatar} referrerPolicy="no-referrer"
               alt=""
               className="w-6 h-6 rounded-full object-cover flex-shrink-0 border border-gray-200 dark:border-gray-600"
               loading="lazy"

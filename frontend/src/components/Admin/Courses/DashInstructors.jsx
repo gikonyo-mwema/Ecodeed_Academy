@@ -172,7 +172,7 @@ export default function DashInstructors() {
                   <Table.Cell>
                     <div className="flex items-center gap-3">
                       <Avatar
-                        img={instructor.profilePicture || undefined}
+                        img={instructor.profilePicture ? (props) => <img {...props} src={instructor.profilePicture} referrerPolicy="no-referrer" /> : undefined}
                         rounded
                         size="sm"
                         placeholderInitials={

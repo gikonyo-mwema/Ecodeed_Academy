@@ -193,7 +193,7 @@ export default function CommentSection({ postId }) {
           <div className="flex items-center gap-2 mb-3 text-gray-500 dark:text-gray-400 text-xs">
             <span>Commenting as</span>
             {currentUser.profilePicture && (
-              <img className="h-5 w-5 object-cover rounded-full" src={currentUser.profilePicture} alt="" />
+              <img className="h-5 w-5 object-cover rounded-full" src={currentUser.profilePicture} referrerPolicy="no-referrer" alt="" />
             )}
             <Link to="/dashboard?tab=profile" className="text-cyan-600 dark:text-cyan-400 hover:underline">
               {`${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() || 'your profile'}

@@ -321,7 +321,7 @@ export default function Header() {
               label={
                 <Avatar
                   alt="user"
-                  img={userAvatar}
+                  img={(props) => <img {...props} src={userAvatar} referrerPolicy="no-referrer" />}
                   rounded
                   size="sm"
                   className={`border-2 ${theme === "light" ? "border-brand-green" : "border-brand-yellow"} cursor-pointer hover:scale-105 transition-transform duration-200`}
@@ -387,7 +387,7 @@ export default function Header() {
                   alt="user"
                   rounded
                   size="sm"
-                  img={userAvatar}
+                  img={(props) => <img {...props} src={userAvatar} referrerPolicy="no-referrer" />}
                   className={`border-2 cursor-pointer hover:scale-105 transition-transform duration-200 ${
                     theme === "light" 
                       ? "border-brand-green bg-gray-100" 

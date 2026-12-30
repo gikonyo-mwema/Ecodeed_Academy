@@ -13,7 +13,8 @@
  * @component
  */
 
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import PropTypes from 'prop-types';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import {
   Table, Button, Modal, Badge, TextInput, Select, Spinner, Label,
@@ -38,14 +39,14 @@ function CourseSection({ course, enrollments, isAdmin, onRevoke, onAddStudent })
 
   return (
     <div className="mb-4 bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
-      <button
-        type="button"
-        className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 dark:bg-gray-700 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors cursor-pointer"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-controls={`enrollment-course-${course.id}`}
-      >
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="w-full flex items-center justify-between bg-gray-50 dark:bg-gray-700">
+        <button
+          type="button"
+          className="flex flex-1 items-center gap-3 min-w-0 px-4 py-3 text-left hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors cursor-pointer"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls={`enrollment-course-${course.id}`}
+        >
           {open ? (
             <HiChevronDown className="w-4 h-4 text-gray-500 flex-shrink-0" />
           ) : (
@@ -55,8 +56,8 @@ function CourseSection({ course, enrollments, isAdmin, onRevoke, onAddStudent })
           <Badge color={course.is_free ? 'success' : 'purple'} size="sm" className="flex-shrink-0">
             {course.is_free ? 'Free' : `KES ${Number(course.price || 0).toLocaleString()}`}
           </Badge>
-        </div>
-        <div className="flex items-center gap-3 flex-shrink-0 ml-3">
+        </button>
+        <div className="flex items-center gap-3 flex-shrink-0 px-4">
           <span className="text-sm text-gray-500">
             {enrollments.length} student{enrollments.length !== 1 ? 's' : ''}
           </span>
@@ -64,7 +65,7 @@ function CourseSection({ course, enrollments, isAdmin, onRevoke, onAddStudent })
             <Button
               size="xs"
               color="success"
-              onClick={(e) => { e.stopPropagation(); onAddStudent(course); }}
+              onClick={() => onAddStudent(course)}
               className="flex items-center gap-1"
             >
               <HiUserAdd className="w-3 h-3 mr-1" />
@@ -72,7 +73,7 @@ function CourseSection({ course, enrollments, isAdmin, onRevoke, onAddStudent })
             </Button>
           )}
         </div>
-      </button>
+      </div>
 
       {open && (
         <div id={`enrollment-course-${course.id}`}>
@@ -150,6 +151,27 @@ function CourseSection({ course, enrollments, isAdmin, onRevoke, onAddStudent })
   );
 }
 
+CourseSection.propTypes = {
+  course: PropTypes.shape({
+    id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
+    title: PropTypes.string.isRequired,
+    is_free: PropTypes.bool,
+    price: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  }).isRequired,
+  enrollments: PropTypes.arrayOf(PropTypes.shape({
+    id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
+    user: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+    student_username: PropTypes.string,
+    student_email: PropTypes.string,
+    enrolled_at: PropTypes.string.isRequired,
+    total_lessons: PropTypes.number,
+    completed_count: PropTypes.number,
+  })).isRequired,
+  isAdmin: PropTypes.bool,
+  onRevoke: PropTypes.func.isRequired,
+  onAddStudent: PropTypes.func.isRequired,
+};
+
 /* ── Main Component ── */
 export default function DashEnrollments() {
   const { currentUser } = useSelector((state) => state.user);
@@ -163,11 +185,14 @@ export default function DashEnrollments() {
   // Revoke
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revoking, setRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState('');
 
   // Add Student modal
   const [addCourse, setAddCourse] = useState(null);
-  const [allUsers, setAllUsers] = useState([]);
   const [userSearch, setUserSearch] = useState('');
+  const [userResults, setUserResults] = useState([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [userSearchError, setUserSearchError] = useState('');
   const [selectedUser, setSelectedUser] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('manual');
   const [amount, setAmount] = useState('');
@@ -196,6 +221,37 @@ export default function DashEnrollments() {
   useEffect(() => {
     if (currentUser?.isAdmin || currentUser?.isInstructor) fetchEnrollments();
   }, [currentUser, fetchEnrollments]);
+
+  useEffect(() => {
+    const query = userSearch.trim();
+    if (!addCourse || selectedUser || query.length < 2) {
+      setUserResults([]);
+      setUserSearchError('');
+      setSearchingUsers(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setSearchingUsers(true);
+    setUserSearchError('');
+    const timer = setTimeout(async () => {
+      try {
+        const result = await apiFetch(
+          `/api/v1/auth/users/getUsers?startIndex=0&limit=20&search=${encodeURIComponent(query)}`,
+        );
+        if (!cancelled) setUserResults(result.users || []);
+      } catch (err) {
+        if (!cancelled) setUserSearchError(err.message || 'Could not search users.');
+      } finally {
+        if (!cancelled) setSearchingUsers(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [addCourse, selectedUser, userSearch]);
 
   /* Group by course — seed from course list first so empty courses appear */
   const courseMap = useMemo(() => {
@@ -251,10 +307,12 @@ export default function DashEnrollments() {
     if (!revokeTarget) return;
     try {
       setRevoking(true);
+      setRevokeError('');
       await apiFetch(`/api/v1/enrollments/${revokeTarget.id}/`, { method: 'DELETE' });
       setEnrollments((prev) => prev.filter((e) => e.id !== revokeTarget.id));
       setRevokeTarget(null);
     } catch (err) {
+      setRevokeError(err.message || 'Failed to revoke enrollment.');
       console.error('Revoke error:', err.message);
     } finally {
       setRevoking(false);
@@ -262,39 +320,18 @@ export default function DashEnrollments() {
   };
 
   /* Open Add Student modal */
-  const openAddStudent = async (course) => {
+  const openAddStudent = (course) => {
     setAddCourse(course);
     setUserSearch('');
+    setUserResults([]);
+    setUserSearchError('');
     setSelectedUser(null);
     setPaymentMethod('manual');
-    setAmount('');
+    setAmount(String(course.price || 0));
     setNotes('');
     setEnrollError('');
     setEnrollSuccess('');
-    if (allUsers.length === 0) {
-      try {
-        const res = await apiFetch('/api/v1/auth/users/getUsers?startIndex=0&limit=1000');
-        setAllUsers(res.users || []);
-      } catch (err) {
-        console.error('User list error:', err.message);
-      }
-    }
   };
-
-  const filteredUsers = useMemo(() => {
-    if (!userSearch.trim()) return allUsers.slice(0, 20);
-    const q = userSearch.toLowerCase();
-    return allUsers
-      .filter(
-        (u) =>
-          (u.username || '').toLowerCase().includes(q) ||
-          (u.email || '').toLowerCase().includes(q) ||
-          (`${u.firstName || u.first_name || ''} ${u.lastName || u.last_name || ''}`)
-            .toLowerCase()
-            .includes(q),
-      )
-      .slice(0, 20);
-  }, [allUsers, userSearch]);
 
   /* Submit manual enroll */
   const handleManualEnroll = async (e) => {
@@ -322,7 +359,7 @@ export default function DashEnrollments() {
   };
 
   if (!currentUser?.isAdmin && !currentUser?.isInstructor) {
-    return <p className="p-6 text-gray-500">You don't have permission to view enrollments.</p>;
+    return <p className="p-6 text-gray-500">You don&apos;t have permission to view enrollments.</p>;
   }
 
   if (loading) {
@@ -362,7 +399,10 @@ export default function DashEnrollments() {
             course={course}
             enrollments={es}
             isAdmin={isAdmin}
-            onRevoke={(enrollment) => setRevokeTarget(enrollment)}
+            onRevoke={(enrollment) => {
+              setRevokeError('');
+              setRevokeTarget(enrollment);
+            }}
             onAddStudent={openAddStudent}
           />
         ))
@@ -383,8 +423,13 @@ export default function DashEnrollments() {
               <span className="font-semibold text-gray-800 dark:text-white">
                 {revokeTarget?.student_username || revokeTarget?.student_email}
               </span>
-              's enrollment? They will lose course access.
+              &apos;s enrollment? They will lose course access.
             </h3>
+            {revokeError && (
+              <p className="mb-4 text-sm text-red-600" role="alert">
+                {revokeError}
+              </p>
+            )}
             <div className="flex justify-center gap-4">
               <Button color="failure" onClick={handleRevoke} disabled={revoking}>
                 {revoking ? <Spinner size="sm" /> : "Yes, revoke"}
@@ -431,10 +476,16 @@ export default function DashEnrollments() {
                 />
                 {userSearch && !selectedUser && (
                   <div className="mt-1 border border-gray-200 dark:border-gray-600 rounded-lg max-h-48 overflow-y-auto shadow-sm bg-white dark:bg-gray-700">
-                    {filteredUsers.length === 0 ? (
-                      <p className="px-3 py-2 text-sm text-gray-400">No users found.</p>
+                    {userSearch.trim().length < 2 ? (
+                      <p className="px-3 py-2 text-sm text-gray-400">Type at least 2 characters to search.</p>
+                    ) : searchingUsers ? (
+                      <p className="px-3 py-2 text-sm text-gray-400">Searching users…</p>
+                    ) : userSearchError ? (
+                      <p className="px-3 py-2 text-sm text-red-500">{userSearchError}</p>
+                    ) : userResults.length === 0 ? (
+                      <p className="px-3 py-2 text-sm text-gray-400">No matching registered users.</p>
                     ) : (
-                      filteredUsers.map((u) => (
+                      userResults.map((u) => (
                         <button
                           key={u.id}
                           type="button"
@@ -498,12 +549,13 @@ export default function DashEnrollments() {
                   placeholder={String(addCourse?.price || '0')}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
+                  required
                 />
               </div>
 
               {/* Notes */}
               <div>
-                <Label value="Reference / Notes (optional)" className="mb-1 block" />
+                <Label value="Payment reference / Notes (optional)" className="mb-1 block" />
                 <TextInput
                   placeholder="e.g. GlobalPay ref #GP123, cash receipt #45"
                   value={notes}
