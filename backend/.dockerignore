@@ -1,0 +1,8 @@
+# Never ship local logs, caches, secrets or test databases in the image
+logs/
+**/__pycache__/
+*.pyc
+.ruff_cache/
+.env
+.env.*
+*.sqlite3
