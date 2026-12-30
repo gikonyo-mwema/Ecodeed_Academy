@@ -6,9 +6,11 @@ rules, week locks, progress, instructor/admin boundaries and the stats
 endpoint.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from payments.models import Payment
@@ -89,6 +91,25 @@ class PaywallTests(CourseFixtureMixin, APITestCase):
         self.assertEqual(res.data[0]['lesson_count'], 2)
         self.assertEqual(res.data[0]['module_count'], 2)
 
+    def test_admin_catalogue_hides_courses_after_status_change(self):
+        self.client.force_authenticate(self.admin)
+
+        for status in ('DRAFT', 'ARCHIVED'):
+            with self.subTest(status=status):
+                course = Course.objects.create(
+                    title=f'{status.title()} course', short_description='x',
+                    category='specialized', status='LIVE', instructor=self.mentor,
+                )
+                update = self.client.patch(
+                    f'/api/v1/courses/{course.id}/', {'status': status}, format='json',
+                )
+                self.assertEqual(update.status_code, 200, update.data)
+                course.refresh_from_db()
+                self.assertEqual(course.status, status)
+
+                catalogue = self.client.get('/api/v1/courses/by-category/')
+                self.assertNotIn(course.id, [item['id'] for item in catalogue.data])
+
     def test_draft_detail_hidden_from_public_but_not_from_enrolled_student(self):
         self.enroll()
         self.course.status = 'DRAFT'
@@ -129,12 +150,89 @@ class EnrollmentTests(CourseFixtureMixin, APITestCase):
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.course_id, free.id)
 
+    def test_admin_can_manually_enroll_student_and_record_payment(self):
+        self.client.force_authenticate(self.admin)
+        res = self.client.post(
+            f'/api/v1/courses/{self.course.id}/manual-enroll/',
+            {
+                'user_id': self.student.id,
+                'payment_method': 'mpesa',
+                'amount': '5000',
+                'notes': 'Paystack reference COURSE-15-123',
+            },
+            format='json',
+        )
+
+        self.assertEqual(res.status_code, 201, res.data)
+        enrollment = Enrollment.objects.get(user=self.student, course=self.course)
+        self.assertEqual(enrollment.status, 'active')
+        payment = Payment.objects.get(enrolled_by=self.admin, user=self.student, course=self.course)
+        self.assertEqual(payment.amount, Decimal('5000'))
+        self.assertEqual(payment.status, 'success')
+        self.assertIn('COURSE-15-123', payment.notes)
+
+    def test_non_admin_cannot_manually_enroll_student(self):
+        self.client.force_authenticate(self.mentor)
+        res = self.client.post(
+            f'/api/v1/courses/{self.course.id}/manual-enroll/',
+            {'user_id': self.student.id, 'amount': '5000'},
+            format='json',
+        )
+
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(Enrollment.objects.filter(user=self.student, course=self.course).exists())
+        self.assertFalse(Payment.objects.filter(user=self.student, course=self.course).exists())
+
     def test_only_admin_can_revoke(self):
         enrollment = self.enroll()
         self.client.force_authenticate(self.mentor)
         self.assertEqual(self.client.delete(f'/api/v1/enrollments/{enrollment.id}/').status_code, 403)
         self.client.force_authenticate(self.admin)
         self.assertEqual(self.client.delete(f'/api/v1/enrollments/{enrollment.id}/').status_code, 204)
+
+    def test_admin_revoke_removes_student_access_but_keeps_payment_record(self):
+        enrollment = self.enroll()
+        payment = Payment.objects.create(
+            user=self.student,
+            course=self.course,
+            amount=Decimal('5000'),
+            reference='REVOKE-1',
+            email=self.student.email,
+            status='success',
+        )
+
+        self.client.force_authenticate(self.admin)
+        res = self.client.delete(f'/api/v1/enrollments/{enrollment.id}/')
+        self.assertEqual(res.status_code, 204)
+
+        self.assertFalse(
+            Enrollment.objects.filter(user=self.student, course=self.course).exists()
+        )
+        self.assertTrue(Payment.objects.filter(pk=payment.pk, status='success').exists())
+
+        self.client.force_authenticate(self.student)
+        my_courses = self.client.get('/api/v1/enrollments/my-courses/')
+        self.assertEqual(my_courses.status_code, 200)
+        self.assertEqual(my_courses.data, [])
+
+        check = self.client.get(
+            f'/api/v1/enrollments/check/?courseSlug={self.course.slug}'
+        )
+        self.assertEqual(check.status_code, 200)
+        self.assertFalse(check.data['isEnrolled'])
+        self.assertEqual(
+            self.client.get(f'/api/v1/courses/{self.course.slug}/content/').status_code,
+            403,
+        )
+
+    def test_student_cannot_revoke_their_own_enrollment(self):
+        enrollment = self.enroll()
+        self.client.force_authenticate(self.student)
+        res = self.client.delete(f'/api/v1/enrollments/{enrollment.id}/')
+        self.assertEqual(res.status_code, 403)
+        self.assertTrue(
+            Enrollment.objects.filter(pk=enrollment.pk, status='active').exists()
+        )
 
     def test_course_with_students_cannot_be_deleted(self):
         self.enroll()
@@ -252,3 +350,62 @@ class StatsTests(CourseFixtureMixin, APITestCase):
 
         self.client.force_authenticate(self.student)
         self.assertEqual(self.client.get('/api/v1/courses/stats/').status_code, 403)
+
+
+class MinimumPriceTests(APITestCase):
+    def errors(self, minimum, **data):
+        from django.test import override_settings
+        from courses.serializers import CourseSerializer
+        course = Course.objects.create(title='Min', short_description='x', category='specialized', price=500)
+        with override_settings(MIN_COURSE_PRICE=minimum):
+            serializer = CourseSerializer(course, data=data, partial=True)
+            serializer.is_valid()
+        return serializer.errors
+
+    def test_minimum_is_configurable(self):
+        self.assertNotIn('price', self.errors(5, price='5'))
+        self.assertIn('price', self.errors(5, price='4'))
+        self.assertIn('price', self.errors(100, price='5'))
+
+    def test_free_courses_and_unrelated_edits_are_allowed(self):
+        self.assertEqual(self.errors(100, price='0', is_free=True), {})
+        self.assertEqual(self.errors(1000, title='Renamed'), {})
+
+
+class WeekUnlockTests(CourseFixtureMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.enrollment = self.enroll()
+        self.client.force_authenticate(self.student)
+
+    def weeks(self):
+        return self.client.get(f'/api/v1/courses/{self.course.id}/weeks/').data['weeks']
+
+    def unlocked(self):
+        return [week['is_unlocked'] for week in self.weeks()]
+
+    def complete(self, lesson):
+        return self.client.post(
+            f'/api/v1/enrollments/{self.enrollment.id}/complete-lesson/', {'lesson_id': lesson.id})
+
+    def test_weekly_course_ignores_early_completion_and_opens_on_schedule(self):
+        self.course.pacing_type = 'weekly'
+        self.course.save()
+        self.assertEqual(self.complete(self.l1).status_code, 200)
+        self.assertEqual(self.unlocked(), [True, False])
+        self.assertEqual(self.complete(self.l2).status_code, 403)
+
+        Enrollment.objects.filter(pk=self.enrollment.pk).update(
+            enrolled_at=timezone.now() - timedelta(weeks=1))
+        self.assertEqual(self.unlocked(), [True, True])
+
+    def test_self_paced_week_without_lessons_does_not_block_the_next(self):
+        # Week 1 -> week 2 (no lessons) -> week 3
+        self.week2.order = 2
+        self.week2.save()
+        Module.objects.create(course=self.course, title='Live only', order=1)
+        self.assertEqual(self.unlocked(), [True, False, False])
+
+        self.complete(self.l1)
+        self.assertEqual(self.unlocked(), [True, True, True])
+        self.assertEqual([week['is_current'] for week in self.weeks()], [False, False, True])

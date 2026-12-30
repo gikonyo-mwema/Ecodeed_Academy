@@ -1,3 +1,4 @@
+import { MIN_COURSE_PRICE } from '../../../utils/coursePricing';
 import { useState } from 'react';
 import PropTypes from 'prop-types';
 import {
@@ -216,8 +217,8 @@ export const CourseForm = ({
                       placeholder="Enter price"
                       value={formData.price}
                       onChange={handleChange}
-                      min="0"
-                      step="100"
+                      min={MIN_COURSE_PRICE}
+                      step="1"
                     />
                     {renderInlineError('price')}
                   </div>

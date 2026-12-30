@@ -23,8 +23,9 @@ def compute_week_unlocks(course, modules, enrollment, completed_lesson_ids, bypa
     Return [(module, is_unlocked, all_done, completed_in_week)] for ordered modules.
 
     Self-paced: a week unlocks when every lesson in the previous week is complete.
-    Weekly: a week unlocks N weeks after enrollment, or earlier if the previous
-    week is complete.  Week 1 is always unlocked.
+    A week without lessons has nothing to complete, so it passes the unlock on.
+    Weekly: week N+1 unlocks N weeks after enrollment, however fast the student
+    works.  Week 1 is always unlocked.
     """
     result = []
     prev_week_complete = True
@@ -39,13 +40,10 @@ def compute_week_unlocks(course, modules, enrollment, completed_lesson_ids, bypa
             is_unlocked = prev_week_complete
         else:
             enroll_date = enrollment.enrolled_at if enrollment else timezone.now()
-            is_unlocked = (
-                timezone.now() >= enroll_date + timedelta(weeks=idx)
-                or prev_week_complete
-            )
+            is_unlocked = timezone.now() >= enroll_date + timedelta(weeks=idx)
 
         result.append((module, is_unlocked, all_done, completed_in_week))
-        prev_week_complete = all_done
+        prev_week_complete = all_done or (not lesson_ids and is_unlocked)
     return result
 
 

@@ -5,7 +5,9 @@ Paystack inline checkout lets the browser choose the amount, currency and
 metadata, so nothing in the transaction can be trusted until it is checked
 against the course on our side:
 
-  * the charge must be in the expected currency and cover the course price;
+  * the charge must be in PAYSTACK_CURRENCY (KES) and cover the course price.
+    Checkout always charges KES; a foreign card is converted by the student's
+    bank, so any other currency means the checkout was altered;
   * a reference can only ever enrol the account it was paid for
     (metadata.userId), so one receipt cannot be replayed by other accounts.
 
@@ -107,10 +109,16 @@ def fulfil_charge(data, user):
     email = (data.get('customer') or {}).get('email') or (user.email if user else '')
 
     with transaction.atomic():
-        payment = Payment.objects.select_for_update().filter(reference=reference).first()
-        if payment is None:
-            payment = Payment(reference=reference, provider='paystack')
-        elif payment.user_id and user and payment.user_id != user.id:
+        # The browser and the webhook often confirm the same charge at the same
+        # moment.  get_or_create survives losing that race on the unique
+        # reference; the row lock then makes them take turns.
+        payment, _ = Payment.objects.get_or_create(
+            reference=reference,
+            defaults={'user': user, 'course': course, 'amount': amount_paid,
+                      'email': email, 'provider': 'paystack'},
+        )
+        payment = Payment.objects.select_for_update().get(pk=payment.pk)
+        if payment.user_id and user and payment.user_id != user.id:
             raise FulfilmentError('This payment reference has already been used by another account.', 409)
 
         payment.user = payment.user or user
@@ -119,9 +127,10 @@ def fulfil_charge(data, user):
         payment.email = email
         payment.payment_method = _CHANNEL_TO_METHOD.get(data.get('channel'), payment.payment_method)
 
-        underpaid = currency != expected_currency or amount_paid < course.price
-        if underpaid:
-            # Kept (not rolled back) so admins can see and refund it.
+        wrong_currency = currency != expected_currency
+        rejected = wrong_currency or amount_paid < course.price
+        if rejected:
+            # Kept (not rolled back) so admins can review and refund it.
             payment.status = 'failed'
             payment.notes = (
                 f'Rejected: paid {currency} {amount_paid}, '
@@ -137,10 +146,11 @@ def fulfil_charge(data, user):
             else:
                 logger.warning('Paid charge ref=%s has no matching account; enrollment pending.', reference)
 
-    if underpaid:
-        logger.warning('Underpaid/wrong-currency charge ref=%s: %s', reference, payment.notes)
-        raise FulfilmentError(
-            'The amount paid does not match the course price. '
-            'Please contact support with your payment reference.'
+    if rejected:
+        logger.warning('Rejected charge ref=%s: %s', reference, payment.notes)
+        reason = (
+            f'This payment was not made in {expected_currency}.' if wrong_currency
+            else 'The amount paid does not match the course price.'
         )
+        raise FulfilmentError(f'{reason} Please contact support with your payment reference.')
     return payment

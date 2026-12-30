@@ -70,8 +70,8 @@
  * 2. Click \"Pay\" button → Paystack popup opens
  * 3. User selects payment method (Card/Mobile Money/Bank)
  * 4. User completes payment in Paystack UI
- * 5. On success → reference returned to callback
- * 6. Backend POST /api/v1/payments/verify with reference
+ * 5. Popup success, popup close and a 5 s poll all confirm the same reference
+ * 6. Backend POST /api/v1/payments/verify with reference (202 = not paid yet)
  * 7. On verification success:
  *    - Show success message (2 sec)
  *    - Call onSuccess callback
@@ -112,54 +112,158 @@
  *     onSuccess={() => dispatch(refreshUser())}
  *   />
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Button, TextInput, Alert, Spinner } from 'flowbite-react';
 import PaystackPop from '@paystack/inline-js';
 import { apiFetch } from '../../utils/api';
+
+const POLL_INTERVAL_MS = 5000;
+const POLL_LIMIT_MS = 15 * 60 * 1000;
+const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The reference of an unconfirmed payment is kept in the browser so a reload or
+// closed tab can still be matched to the charge.
+const readPending = (key) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return saved && Date.now() - saved.startedAt < PENDING_MAX_AGE_MS ? saved.reference : null;
+  } catch {
+    return null;
+  }
+};
+const savePending = (key, reference) => {
+  try {
+    localStorage.setItem(key, JSON.stringify({ reference, startedAt: Date.now() }));
+  } catch { /* storage unavailable: the webhook still enrolls the student */ }
+};
+const clearPending = (key) => {
+  try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+};
+
+/** true = paid and enrolled, false = Paystack has not confirmed it yet; throws otherwise. */
+const checkPayment = async (reference) => {
+  const result = await apiFetch('/api/v1/payments/verify', {
+    method: 'POST',
+    body: JSON.stringify({ reference }),
+  });
+  return !result?.pending;
+};
 
 export default function PaymentModal({ course, show, onClose, user, onSuccess }) {
   const [email, setEmail] = useState(user?.email || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(false);
+  const [paymentReference, setPaymentReference] = useState(null);
+  const successRedirectTimer = useRef(null);
+  const popupRef = useRef(null);
+  const attemptRef = useRef(null); // { reference, done, paid } of the latest payment
+  const latest = useRef({});
+  latest.current = { show, onClose, onSuccess };
 
-  const onPaymentSuccess = async (response) => {
-    setLoading(true);
-    try {
-      // Verify payment with backend (apiFetch adds auth token + correct base URL)
-      await apiFetch('/api/v1/payments/verify', {
-        method: 'POST',
-        body: JSON.stringify({ reference: response.reference }),
-      });
+  const courseId = course?.id || course?._id;
+  const userId = user?.id || user?._id;
+  const pendingKey = `pendingPayment:${userId}:${courseId}`;
 
-      setSuccess(true);
-      setTimeout(() => {
-        // Call parent success handler to update UI state
-        if (onSuccess) onSuccess();
-        onClose(true); // Notify parent of successful payment
-        resetModal();
-      }, 2000);
-    } catch (err) {
-      // The charge already went through at Paystack. Give the student the
-      // reference so support can resolve it (the webhook usually enrols
-      // them automatically within a minute).
-      setError(
-        `${err.message || 'We could not confirm your payment.'} ` +
-        `Payment reference: ${response.reference}. If you are not enrolled within a few minutes, ` +
-        'contact support with this reference.'
-      );
-    } finally {
-      setLoading(false);
+  useEffect(() => () => {
+    clearTimeout(successRedirectTimer.current);
+    attemptRef.current = null; // stops polling
+  }, []);
+
+  // Runs once per attempt, whichever of popup callback / polling / reload confirms first.
+  const finishAttempt = (attempt) => {
+    if (attempt.done) return;
+    attempt.done = true;
+    clearPending(pendingKey);
+    popupRef.current?.cancelTransaction(); // closes the Paystack popup if it is still open
+    setPaymentReference(null);
+    setError(null);
+    setLoading(false);
+    latest.current.onSuccess?.();
+    if (!latest.current.show) return;
+    setSuccess(true);
+    successRedirectTimer.current = setTimeout(() => {
+      latest.current.onClose(true);
+      resetModal();
+    }, 1200);
+  };
+
+  // Enrollment must not depend on the popup reporting back: it can stay on its
+  // own screen after an M-Pesa charge, or be closed before it says "success".
+  const pollAttempt = async (attempt) => {
+    const deadline = Date.now() + POLL_LIMIT_MS;
+    while (Date.now() < deadline) {
+      await wait(POLL_INTERVAL_MS);
+      if (attempt.done || attemptRef.current !== attempt) return;
+      try {
+        if (await checkPayment(attempt.reference)) {
+          if (attemptRef.current === attempt) finishAttempt(attempt);
+          return;
+        }
+      } catch (err) {
+        // 400 before payment only means Paystack does not know the reference yet.
+        if ([403, 404, 409].includes(err.status) || (err.status === 400 && attempt.paid)) return;
+      }
     }
   };
 
-  const onPaymentClose = () => {
-    setLoading(false);
+  // Pick up a payment that was still unconfirmed when the page was last closed.
+  useEffect(() => {
+    if (!courseId || !userId) return undefined;
+    const reference = readPending(pendingKey);
+    if (!reference) return undefined;
+    let ignore = false;
+    checkPayment(reference)
+      .then((paid) => { if (paid && !ignore) finishAttempt({ reference }); })
+      .catch(() => { /* checked again before any new payment */ });
+    return () => { ignore = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId, userId]);
+
+  const openCourse = () => {
+    clearTimeout(successRedirectTimer.current);
+    onClose(true);
+    resetModal();
   };
 
-  const handlePayment = () => {
+  // `paid`: Paystack told the browser the charge succeeded.
+  const confirmAttempt = async (attempt, paid) => {
+    if (!attempt || attempt.done || attemptRef.current !== attempt) return;
+    attempt.paid = attempt.paid || paid;
+    setPaymentReference(attempt.reference);
     setError(null);
-    
+    setLoading(true);
+
+    let failure = null;
+    for (let tries = 0; tries < 3 && !attempt.done; tries += 1) {
+      if (tries) await wait(2000);
+      try {
+        failure = null;
+        if (await checkPayment(attempt.reference)) {
+          finishAttempt(attempt);
+          return;
+        }
+      } catch (err) {
+        failure = err;
+      }
+    }
+    if (attempt.done || attemptRef.current !== attempt) return;
+
+    setLoading(false);
+    setError(
+      attempt.paid
+        ? `${failure?.message || 'We could not confirm your payment yet.'} Payment reference: ${attempt.reference}. ` +
+          'Do not pay again. Use "Check payment", or contact support with this reference.'
+        : 'Paystack has not confirmed a payment. If you approved the M-Pesa prompt or were charged, ' +
+          `do not pay again: we are still checking and will enroll you automatically. Reference: ${attempt.reference}.`
+    );
+  };
+
+  const handlePayment = async () => {
+    setError(null);
+
     // Validate email and amount
     if (!email || !email.includes('@')) {
       setError('Please enter a valid email address');
@@ -174,28 +278,61 @@ export default function PaymentModal({ course, show, onClose, user, onSuccess })
 
     setLoading(true);
 
-    // Initialize Paystack payment - let Paystack handle payment method selection
-    const paystack = new PaystackPop();
+    // Never charge twice: settle any earlier unconfirmed payment first.
+    const previous = attemptRef.current?.reference || readPending(pendingKey);
+    if (previous) {
+      try {
+        if (await checkPayment(previous)) {
+          finishAttempt(
+            attemptRef.current?.reference === previous ? attemptRef.current : { reference: previous }
+          );
+          return;
+        }
+      } catch (err) {
+        if (err.status !== 400) {
+          setError(`We could not check your earlier payment (${previous}). Please try again in a moment.`);
+          setLoading(false);
+          return;
+        }
+      }
+    }
+
+    const attempt = { reference: `COURSE-${String(courseId).slice(-6)}-${Date.now()}`, done: false, paid: false };
+    attemptRef.current = attempt;
+    setPaymentReference(null);
+
     try {
-      paystack.newTransaction({
+      // One instance per page: each PaystackPop adds its own iframe and listeners.
+      popupRef.current = popupRef.current || new PaystackPop();
+      savePending(pendingKey, attempt.reference);
+      popupRef.current.newTransaction({
         key: import.meta.env.VITE_PAYSTACK_PUBLIC_KEY,
         email: email,
-        amount: Math.round(price * 100), // Paystack uses kobo (multiply by 100)
+        amount: Math.round(price * 100), // Paystack uses the currency subunit (cents)
         currency: 'KES',
-        // Allow all available payment channels - Paystack UI lets user choose
-        channels: ['card', 'mobile_money', 'bank'],
         metadata: {
           // backend expects the Django PK which is exposed as `id`
-          courseId: course?.id || course?._id,
-          userId: user?.id || user?._id,
+          courseId,
+          userId,
           courseTitle: course?.title,
         },
-        ref: `COURSE-${(course?.id || course?._id)?.toString().slice(-6)}-${Date.now()}`,
-        onSuccess: (response) => onPaymentSuccess(response),
-        onCancel: () => onPaymentClose(),
+        reference: attempt.reference,
+        onSuccess: () => confirmAttempt(attempt, true),
+        // Also fires when the student closes the popup after paying.
+        onCancel: () => confirmAttempt(attempt, false),
+        onError: (err) => {
+          attempt.done = true;
+          clearPending(pendingKey);
+          popupRef.current?.cancelTransaction();
+          setLoading(false);
+          setError(err?.message || 'Paystack could not start this payment. Please try again.');
+        },
       });
+      pollAttempt(attempt);
     } catch (err) {
       console.error('Paystack initialization error:', err);
+      attempt.done = true;
+      clearPending(pendingKey);
       setError('Failed to initialize payment. Please try again.');
       setLoading(false);
     }
@@ -289,30 +426,45 @@ export default function PaymentModal({ course, show, onClose, user, onSuccess })
             >
               Cancel
             </Button>
-            <Button
-              color="none"
-              className="bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 text-white border-0 focus:ring-4 focus:ring-brand-green/25 ml-2"
-              onClick={handlePayment}
-              disabled={loading}
-            >
-              {loading ? (
-                <>
-                  <Spinner size="sm" />
-                  <span className="ml-2">Processing...</span>
-                </>
-              ) : (
-                `Pay KES ${course?.price?.toLocaleString() || '0'}`
-              )}
-            </Button>
+            {paymentReference && (
+              <Button
+                color="blue"
+                onClick={() => confirmAttempt(attemptRef.current, false)}
+                disabled={loading}
+              >
+                {loading ? (
+                  <>
+                    <Spinner size="sm" />
+                    <span className="ml-2">Verifying payment...</span>
+                  </>
+                ) : (
+                  'Check payment'
+                )}
+              </Button>
+            )}
+            {!(paymentReference && attemptRef.current?.paid) && (
+              <Button
+                color="none"
+                className="bg-gradient-to-r from-brand-green to-brand-yellow hover:from-brand-green/90 hover:to-brand-yellow/90 text-white border-0 focus:ring-4 focus:ring-brand-green/25 ml-2"
+                onClick={handlePayment}
+                disabled={loading}
+              >
+                {loading ? (
+                  <>
+                    <Spinner size="sm" />
+                    <span className="ml-2">Processing...</span>
+                  </>
+                ) : (
+                  `${paymentReference ? 'Pay again:' : 'Pay'} KES ${course?.price?.toLocaleString() || '0'}`
+                )}
+              </Button>
+            )}
           </>
         )}
         {success && (
           <Button
             color="success"
-            onClick={() => {
-              onClose(true);
-              resetModal();
-            }}
+            onClick={openCourse}
             className="w-full"
           >
             Access Course

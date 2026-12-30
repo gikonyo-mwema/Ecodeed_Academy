@@ -5,6 +5,7 @@ import { CourseForm } from './CourseForm';
 import { useCourseForm } from './useCourseForm';
 import { Unauthorized } from './Unauthorized';
 import { apiFetch } from '../../../utils/api';
+import { MIN_COURSE_PRICE } from '../../../utils/coursePricing';
 import {
   HiOutlineX,
   HiOutlineArrowLeft,
@@ -153,8 +154,8 @@ export const EditCourse = () => {
     if (!formData.category?.trim()) errors.category = 'Category is required.';
     if (!formData.shortDescription?.trim()) errors.shortDescription = 'Short description is required.';
     if (!formData.description?.trim()) errors.description = 'Full description is required.';
-    if (!formData.isFree && (formData.price === '' || Number(formData.price) < 0)) {
-      errors.price = 'Provide a valid price or mark this course as free.';
+    if (!formData.isFree && !(Number(formData.price) >= MIN_COURSE_PRICE)) {
+      errors.price = `Price must be at least KES ${MIN_COURSE_PRICE}, or mark this course as free.`;
     }
 
     const curriculum = Array.isArray(formData.curriculum) ? formData.curriculum : [];

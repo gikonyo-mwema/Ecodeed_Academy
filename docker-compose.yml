@@ -28,6 +28,8 @@ services:
       - CELERY_RESULT_BACKEND=redis://localhost:6379/1
       # Shared cache (DRF throttle counters) in the same Redis, separate DB
       - REDIS_CACHE_URL=redis://localhost:6379/2
+      # Low minimum for payment testing (production default: 100)
+      - MIN_COURSE_PRICE=5
     depends_on:
       - db  # Wait for database to be ready before starting
 
@@ -72,6 +74,7 @@ services:
       - VITE_FIREBASE_APP_ID=${VITE_FIREBASE_APP_ID}
       - VITE_FIREBASE_MEASUREMENT_ID=${VITE_FIREBASE_MEASUREMENT_ID}
       - VITE_PAYSTACK_PUBLIC_KEY=${VITE_PAYSTACK_PUBLIC_KEY}
+      - VITE_MIN_COURSE_PRICE=5  # Keep equal to the backend MIN_COURSE_PRICE
       - NODE_ENV=development
     depends_on:
       - backend  # Wait for backend before starting

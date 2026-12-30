@@ -38,6 +38,7 @@ CourseSerializer provides both snake_case (DRF default) and camelCase aliases:
 ═══════════════════════════════════════════════════════════════════════════════
 """
 
+from django.conf import settings
 from django.db import transaction
 from django.contrib.auth import get_user_model
 from django.utils.dateparse import parse_datetime
@@ -337,6 +338,18 @@ class CourseSerializer(serializers.ModelSerializer):
             'enrollment_count',
         ]
         read_only_fields = ['instructor']
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if 'price' in attrs or 'is_free' in attrs:
+            price = attrs.get('price', getattr(self.instance, 'price', 0)) or 0
+            is_free = attrs.get('is_free', getattr(self.instance, 'is_free', False))
+            # Price 0 means free (see Course.requires_payment).
+            if not is_free and price != 0 and price < settings.MIN_COURSE_PRICE:
+                raise serializers.ValidationError(
+                    {'price': f'A paid course must cost at least KES {settings.MIN_COURSE_PRICE}.'}
+                )
+        return attrs
 
     def get_instructor_name(self, obj):
         if obj.instructor:

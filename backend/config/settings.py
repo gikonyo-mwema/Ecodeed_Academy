@@ -235,10 +235,13 @@ FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
 # No defaults — the app will refuse to start if these are missing.
 PAYSTACK_SECRET_KEY = env('PAYSTACK_SECRET_KEY')
 PAYSTACK_PUBLIC_KEY = env('PAYSTACK_PUBLIC_KEY')
-# Webhook secret is optional in development (only needed to verify
-# incoming Paystack webhook signatures in production).
-PAYSTACK_WEBHOOK_SECRET = env('PAYSTACK_WEBHOOK_SECRET', default='')  # optional; webhook falls back to PAYSTACK_SECRET_KEY
+# Optional webhook signing secret (whsec_...) for the Paystack-Signature header.
+# The older X-Paystack-Signature header is checked with PAYSTACK_SECRET_KEY.
+PAYSTACK_WEBHOOK_SECRET = env('PAYSTACK_WEBHOOK_SECRET', default='')
 PAYSTACK_CURRENCY = env('PAYSTACK_CURRENCY', default='KES')
+# Lowest price a paid course may have.  docker-compose.yml lowers it for
+# development; keep VITE_MIN_COURSE_PRICE (admin form) in step.
+MIN_COURSE_PRICE = env.int('MIN_COURSE_PRICE', default=100)
 # ------------------------------------------------------------------
 
 # Default primary key field type
@@ -619,6 +622,10 @@ CELERY_TASK_REJECT_ON_WORKER_LOST = True  # Requeue if worker crashes mid-task
 # The worker in start.sh runs with -B (embedded beat) so these fire
 # without a separate beat container.
 CELERY_BEAT_SCHEDULE = {
+    'requeue-pending-paystack-webhook-events': {
+        'task': 'payments.tasks.requeue_pending_paystack_webhook_events',
+        'schedule': 60.0,
+    },
     # Promote 'scheduled' posts to 'published' once scheduled_for passes.
     'publish-due-scheduled-posts': {
         'task': 'posts.publish_due_posts',

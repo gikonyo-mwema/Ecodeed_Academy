@@ -239,6 +239,8 @@ class CourseViewSet(viewsets.ModelViewSet):
             category = self.request.query_params.get('category')
             if category:
                 qs = qs.filter(category=category)
+            if self.action == 'by_category':
+                return qs.filter(status='LIVE')
             if user.is_authenticated and user.is_staff:
                 return qs
             if user.is_authenticated and user.is_mentor:
@@ -269,6 +271,8 @@ class CourseViewSet(viewsets.ModelViewSet):
         return qs.filter(visible)
 
     def get_permissions(self):
+        if self.action == 'manual_enroll':
+            return [permissions.IsAdminUser()]
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
             return [IsInstructorOrReadOnly()]
         return [permissions.AllowAny()]
@@ -574,9 +578,9 @@ class CourseViewSet(viewsets.ModelViewSet):
                 'live_sessions': live_sessions_data,
             })
 
-        # Mark the current week (first unlocked + not fully completed)
+        # Mark the current week (first unlocked with lessons left to do)
         for w in weeks_data:
-            if w['is_unlocked'] and not w['all_completed']:
+            if w['is_unlocked'] and w['completed_count'] < w['total_count']:
                 w['is_current'] = True
                 break
 

@@ -81,12 +81,16 @@ import logging
 from urllib.parse import quote
 
 import requests
+from django.db import DatabaseError
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import views, status, permissions, viewsets
 from rest_framework.response import Response
+from kombu.exceptions import OperationalError
 from .fulfilment import FulfilmentError, fulfil_charge, resolve_payer
-from .models import Payment
+from .models import PaystackWebhookEvent, Payment
 from .serializers import PaymentSerializer
+from .tasks import process_paystack_webhook_event
 
 PAYSTACK_TIMEOUT_SECONDS = 15
 
@@ -117,7 +121,8 @@ class VerifyPaymentView(views.APIView):
     
     Responses:
       200: Payment verified, enrollment activated
-      400: Invalid reference, missing course ID, or transaction not successful
+      202: Paystack has not confirmed the payment yet ({"pending": true})
+      400: Invalid reference, missing course ID, or underpaid
       404: Course not found
       500: Server config error, verification failed
     
@@ -146,28 +151,68 @@ class VerifyPaymentView(views.APIView):
         if not paystack_secret_key:
             return Response({'message': 'Server configuration error'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        try:
-            # Bounded timeout: a slow Paystack must not pin a Gunicorn worker.
-            response = requests.get(
-                f'https://api.paystack.co/transaction/verify/{quote(str(reference), safe="")}',
-                headers={'Authorization': f'Bearer {paystack_secret_key}'},
-                timeout=PAYSTACK_TIMEOUT_SECONDS,
-            )
-            res_data = response.json()
-        except (requests.RequestException, ValueError):
-            logger.exception('Paystack verify request failed for ref=%s', reference)
+        verify_url = (
+            f'https://api.paystack.co/transaction/verify/'
+            f'{quote(str(reference), safe="")}'
+        )
+        for attempt in range(2):
+            try:
+                # Retry one transient provider/network failure for this read-only lookup.
+                response = requests.get(
+                    verify_url,
+                    headers={'Authorization': f'Bearer {paystack_secret_key}'},
+                    timeout=PAYSTACK_TIMEOUT_SECONDS,
+                )
+                res_data = response.json()
+                break
+            except (requests.RequestException, ValueError):
+                if attempt == 0:
+                    logger.warning('Paystack verify request failed; retrying ref=%s', reference)
+                    continue
+                logger.exception('Paystack verify request failed for ref=%s', reference)
+                return Response(
+                    {
+                        'message': 'Could not confirm payment status with Paystack.',
+                        'reference': reference,
+                    },
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+
+        if response.status_code in (401, 403):
+            # Our key is wrong or revoked: no payment can be confirmed until it is
+            # replaced. Not a 400, which the browser reads as "reference unknown,
+            # safe to pay again".
+            logger.error('Paystack refused PAYSTACK_SECRET_KEY (%s) ref=%s: replace the key',
+                         res_data.get('message'), reference)
             return Response(
-                {'message': 'Could not reach the payment provider. Your payment is safe; '
-                            'access will be granted automatically, or try again shortly.',
-                 'reference': reference},
-                status=status.HTTP_502_BAD_GATEWAY,
+                {
+                    'message': 'We cannot confirm payments right now. If you were charged, do not pay again.',
+                    'reference': reference,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         if not res_data.get('status'):
-            return Response({'message': 'Verification failed at provider'}, status=status.HTTP_400_BAD_REQUEST)
+            provider_message = res_data.get('message')
+            if not isinstance(provider_message, str) or not provider_message.strip():
+                provider_message = 'The provider could not verify this transaction.'
+            logger.warning('Paystack verification rejected ref=%s: %s', reference, provider_message)
+            return Response(
+                {'message': f'Paystack verification failed: {provider_message}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        charge = res_data.get('data') or {}
+        if charge.get('status') != 'success':
+            # Not paid (yet): e.g. an M-Pesa prompt still waiting on the phone.
+            # The browser keeps polling, so this is not an error.
+            return Response(
+                {'pending': True, 'payment_status': charge.get('status'), 'reference': reference},
+                status=status.HTTP_202_ACCEPTED,
+            )
 
         try:
-            fulfil_charge(res_data.get('data') or {}, request.user)
+            fulfil_charge(charge, request.user)
         except FulfilmentError as exc:
             return Response({'message': exc.message, 'reference': reference}, status=exc.status_code)
 
@@ -224,6 +269,34 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 import hmac
 import hashlib
+import time
+
+WEBHOOK_TOLERANCE_SECONDS = 300
+
+
+def _valid_signing_secret_signature(header, body, secret):
+    """`Paystack-Signature: t=<unix>,v1=<key id>:<hex>[,v1=...]`, HMAC-SHA512 of `t.body`."""
+    parts = [part.strip().partition('=') for part in header.split(',')]
+    timestamp = next((value for name, _, value in parts if name == 't'), '')
+    try:
+        age = abs(time.time() - int(timestamp))
+    except ValueError:
+        return False
+    if age > WEBHOOK_TOLERANCE_SECONDS:
+        return False
+    expected = hmac.new(secret.encode(), timestamp.encode() + b'.' + body, hashlib.sha512).hexdigest()
+    # Two v1 entries are sent while a signing secret is being rotated.
+    return any(
+        hmac.compare_digest(expected.encode(), value.partition(':')[2].encode())
+        for name, _, value in parts if name == 'v1'
+    )
+
+
+def _valid_secret_key_signature(header, body, secret):
+    """Older `X-Paystack-Signature: <hex>`, HMAC-SHA512 of the body with the API secret key."""
+    expected = hmac.new(secret.encode(), body, hashlib.sha512).hexdigest()
+    return hmac.compare_digest(expected.encode(), header.encode())
+
 
 @method_decorator(csrf_exempt, name='dispatch')
 class PaystackWebhookView(views.APIView):
@@ -235,8 +308,9 @@ class PaystackWebhookView(views.APIView):
     
     Security:
       - CSRF exempt: Required for webhook endpoints (external POST)
-      - Signature validation: Verifies X-Paystack-Signature header
-      - HMAC-SHA512: Uses PAYSTACK_WEBHOOK_SECRET for validation
+      - Signature validation: either header Paystack sends is accepted
+          Paystack-Signature   -> PAYSTACK_WEBHOOK_SECRET (whsec_...)
+          X-Paystack-Signature -> PAYSTACK_SECRET_KEY
       - No authentication: Paystack cannot provide user credentials
     
     Endpoint:
@@ -248,10 +322,8 @@ class PaystackWebhookView(views.APIView):
       - charge.success: Payment successful (creates/updates Payment record)
     
     Signature Validation:
-      1. Extract X-Paystack-Signature header
-      2. Compute HMAC-SHA512(body, PAYSTACK_WEBHOOK_SECRET)
-      3. Compare with constant-time comparison (hmac.compare_digest)
-      4. Reject if invalid → 400
+      See _valid_signing_secret_signature and _valid_secret_key_signature.
+      The two secrets are not interchangeable between headers.
     
     Process (on charge.success):
       1. Validate signature
@@ -290,31 +362,84 @@ class PaystackWebhookView(views.APIView):
     authentication_classes = []
 
     def post(self, request):
-        # Paystack signs webhooks with the account secret key.  A dedicated
-        # PAYSTACK_WEBHOOK_SECRET is honoured if set, but is not required.
-        secret = getattr(settings, 'PAYSTACK_WEBHOOK_SECRET', '') or getattr(settings, 'PAYSTACK_SECRET_KEY', '')
-        if not secret:
+        signing_secret = getattr(settings, 'PAYSTACK_WEBHOOK_SECRET', '')
+        secret_key = getattr(settings, 'PAYSTACK_SECRET_KEY', '')
+        if not signing_secret and not secret_key:
             logger.error('Paystack secret is not configured — rejecting webhook')
             return Response({'detail': 'webhook not configured'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        header_sig = request.META.get('HTTP_X_PAYSTACK_SIGNATURE', '')
-        if not header_sig:
+        new_sig = request.META.get('HTTP_PAYSTACK_SIGNATURE', '')
+        legacy_sig = request.META.get('HTTP_X_PAYSTACK_SIGNATURE', '')
+        if not new_sig and not legacy_sig:
             return Response({'detail': 'missing signature'}, status=status.HTTP_400_BAD_REQUEST)
 
-        computed = hmac.new(secret.encode(), request.body, hashlib.sha512).hexdigest()
-        if not hmac.compare_digest(computed, header_sig):
+        valid = bool(
+            (new_sig and signing_secret
+             and _valid_signing_secret_signature(new_sig, request.body, signing_secret))
+            or (legacy_sig and secret_key
+                and _valid_secret_key_signature(legacy_sig, request.body, secret_key))
+        )
+        if not valid:
+            # Paid students depend on this endpoint, so a bad secret must be visible.
+            logger.error('Paystack webhook rejected: invalid signature. Check PAYSTACK_SECRET_KEY '
+                         'and PAYSTACK_WEBHOOK_SECRET.')
             return Response({'detail': 'invalid signature'}, status=status.HTTP_400_BAD_REQUEST)
 
         if request.data.get('event') != 'charge.success':
             return Response({'received': True})
 
         data = request.data.get('data') or {}
-        try:
-            # Enrols the student even if they closed the browser before the
-            # frontend verify call ran.
-            fulfil_charge(data, resolve_payer(data))
-        except FulfilmentError as exc:
-            logger.warning('Webhook charge ref=%s not fulfilled: %s', data.get('reference'), exc.message)
+        if not isinstance(data, dict):
+            return Response({'detail': 'invalid charge payload'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Always 200 so Paystack stops retrying a charge we have recorded.
-        return Response({'received': True})
+        reference = data.get('reference')
+        if not isinstance(reference, str) or not reference.strip() or len(reference) > 100:
+            return Response({'detail': 'invalid payment reference'}, status=status.HTTP_400_BAD_REQUEST)
+
+        customer = data.get('customer')
+        customer_email = customer.get('email', '') if isinstance(customer, dict) else ''
+        payload = {
+            'status': data.get('status'),
+            'reference': reference,
+            'amount': data.get('amount'),
+            'currency': data.get('currency'),
+            'channel': data.get('channel'),
+            'metadata': data.get('metadata') or {},
+            'customer': {'email': customer_email},
+        }
+
+        try:
+            event, _ = PaystackWebhookEvent.objects.get_or_create(
+                reference=reference,
+                defaults={'payload': payload},
+            )
+        except DatabaseError:
+            logger.exception('Could not persist Paystack webhook reference=%s', reference)
+            return Response(
+                {'detail': 'webhook processing temporarily unavailable'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if event.status == PaystackWebhookEvent.Status.PENDING:
+            try:
+                process_paystack_webhook_event.delay(event.pk)
+            except OperationalError:
+                logger.exception('Could not queue Paystack webhook reference=%s', reference)
+                return Response(
+                    {'detail': 'webhook processing temporarily unavailable'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            try:
+                PaystackWebhookEvent.objects.filter(
+                    pk=event.pk,
+                    status=PaystackWebhookEvent.Status.PENDING,
+                ).update(last_dispatched_at=timezone.now())
+            except DatabaseError:
+                logger.exception('Could not record Paystack webhook dispatch reference=%s', reference)
+                return Response(
+                    {'detail': 'webhook processing temporarily unavailable'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+        return Response({'received': True}, status=status.HTTP_200_OK)

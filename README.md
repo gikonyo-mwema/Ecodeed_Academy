@@ -194,7 +194,8 @@ CELERY_RESULT_BACKEND=redis://localhost:6379/1
 # ── Payments (Paystack) ───────────────────────────────────────────────────────
 PAYSTACK_SECRET_KEY=sk_live_...            # required for payments
 PAYSTACK_PUBLIC_KEY=pk_live_...            # required for payments
-PAYSTACK_WEBHOOK_SECRET=                   # optional in dev
+PAYSTACK_WEBHOOK_SECRET=                   # optional whsec_... signing secret
+MIN_COURSE_PRICE=100                       # docker-compose.yml sets 5 for dev (also VITE_MIN_COURSE_PRICE)
 
 # ── Email (Brevo / Sendinblue) ────────────────────────────────────────────────
 BREVO_API_KEY=
@@ -240,6 +241,12 @@ VITE_FIREBASE_MEASUREMENT_ID=
 # ── Payments (Paystack) ───────────────────────────────────────────────────────
 VITE_PAYSTACK_PUBLIC_KEY=pk_live_...
 ```
+
+For production, `VITE_PAYSTACK_PUBLIC_KEY` is embedded in the frontend image at
+build time; setting it only in the running container does not update the SPA.
+Build and publish the frontend image with this build argument, and ensure the
+backend's `PAYSTACK_SECRET_KEY` belongs to the same Paystack account and mode
+(both test or both live).
 
 ---
 
